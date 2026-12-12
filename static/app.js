@@ -375,7 +375,9 @@ const METRICS = {
   cardio: [["distance_mi", "Distance (mi)"], ["mph", "Speed (mph)"], ["resistance", "Resistance level"], ["calories", "Calories"], ["duration_min", "Minutes"]],
   timed: [["duration_s", "Seconds"]],
 };
-const chartState = { group: null, movement: null, metric: null, range: "all", shown: new Map() };
+const chartState = { group: null, movement: null, metric: null, range: "all", shown: new Map(),
+  gap: Number(localStorage.getItem("chartGapDays")) || 92 };   // days between points before the line breaks
+const GAPS = [[31, "1 month"], [92, "3 months"], [183, "6 months"], [365, "1 year"], [100000, "Always"]];
 const DEFAULT_LINES = 4;   // the most-logged setups are shown; the rest start hidden
 
 async function showCharts(mid) {
@@ -419,7 +421,14 @@ async function showCharts(mid) {
     b.onclick = () => { chartState.range = k; showCharts(chartState.movement); };
     rc.append(b);
   }
-  card.append(h(`<div class="sec-label">Measure</div>`), mc, h(`<div class="sec-label">Time range</div>`), rc);
+  const gc = h(`<div class="chips"></div>`);
+  for (const [d, label] of GAPS) {
+    const b = h(`<button class="chip sm ${chartState.gap === d ? "on" : ""}">${label}</button>`);
+    b.onclick = () => { chartState.gap = d; localStorage.setItem("chartGapDays", d); showCharts(chartState.movement); };
+    gc.append(b);
+  }
+  card.append(h(`<div class="sec-label">Measure</div>`), mc, h(`<div class="sec-label">Time range</div>`), rc,
+    h(`<div class="sec-label">Connect dots within</div>`), gc);
   const cutoff = { "3m": 91, "1y": 365, "3y": 1096 }[chartState.range];
   const since = cutoff ? new Date(Date.now() - cutoff * 864e5).toISOString().slice(0, 10) : "0000";
   const series = data.series.map((s, i) => ({ ...s, color: COLORS[i % COLORS.length], key: JSON.stringify([s.display_name, equip(s), s.options]),
@@ -437,7 +446,7 @@ async function showCharts(mid) {
   });
   card.append(leg);
   view.append(card);
-  view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged are shown; tap any setup in the list to show or hide it. Warm-up sets are left out. Lines break where more than 3 months pass.</p>`));
+  view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged are shown; tap any setup in the list to show or hide it. Warm-up sets are left out. Dots further apart than "Connect dots within" aren't joined.</p>`));
 }
 
 function drawChart(series, readout) {
@@ -466,7 +475,7 @@ function drawChart(series, readout) {
     let seg = [];
     const flush = () => { if (seg.length > 1) svg += `<polyline fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" points="${seg.join(" ")}"/>`; seg = []; };
     s.pts.forEach((p, i) => {
-      if (i && t(p.date) - t(s.pts[i - 1].date) > 92 * 864e5) flush();
+      if (i && t(p.date) - t(s.pts[i - 1].date) > chartState.gap * 864e5) flush();
       seg.push(`${X(t(p.date)).toFixed(1)},${Y(p[metric]).toFixed(1)}`);
     });
     flush();
