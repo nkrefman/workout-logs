@@ -1,0 +1,373 @@
+"""Workout Logs server.
+
+Serves the app on 127.0.0.1 and on this Mac's NordVPN Meshnet address (Meshnet peers only).
+usage: python3 -I server.py [port]      (default 8201)
+Backs up data/workouts.sqlite on start (data/backups, newest 30 kept).
+"""
+import ipaddress
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from workout_logs import db  # noqa: E402
+
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8201
+MESH = ipaddress.ip_network("100.64.0.0/10")
+STATIC = os.path.join(db.ROOT, "static")
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
+LOCK = threading.Lock()
+CON = None
+
+SET_FIELDS = ["weight_lb", "reps", "entered_unit", "entered_weight", "duration_s", "distance_mi", "resistance",
+              "incline", "calories", "avg_hr", "spm", "speed_mph", "warmup", "notes", "time"]
+KG = 2.2046226218
+
+
+def rows(sql, args=()):
+    return [dict(r) for r in CON.execute(sql, args)]
+
+
+def one(sql, args=()):
+    r = CON.execute(sql, args).fetchone()
+    return dict(r) if r else None
+
+
+# ---------------------------------------------------------------- reads
+def meta():
+    movements = rows("SELECT m.*, g.name AS muscle_group FROM movement m JOIN muscle_group g ON g.id = m.muscle_group_id")
+    use = {r["exercise_id"]: r for r in rows("""SELECT e.exercise_id, count(DISTINCT e.id) AS n, max(w.date) AS last
+                                                FROM entry e JOIN workout w ON w.id = e.workout_id GROUP BY 1""")}
+    exercises = rows("SELECT * FROM exercise")
+    for x in exercises:
+        u = use.get(x["id"], {})
+        x["times"], x["last"] = u.get("n", 0), u.get("last")
+    for m in movements:
+        m["secondary_groups"] = json.loads(m["secondary_groups"])
+        m["option_keys"] = json.loads(m["option_keys"])
+        xs = [x for x in exercises if x["movement_id"] == m["id"]]
+        m["times"] = sum(x["times"] for x in xs)
+        m["last"] = max((x["last"] for x in xs if x["last"]), default=None)
+    brands = rows("SELECT * FROM brand ORDER BY sort, name")
+    for b in brands:
+        b["models"] = json.loads(b["models"])
+    vocab = {r["key"]: {"label": r["label"], "vals": json.loads(r["vals"])} for r in rows("SELECT * FROM option_vocab")}
+    return {"groups": rows("SELECT * FROM muscle_group ORDER BY sort"), "movements": movements, "exercises": exercises,
+            "brands": brands, "implements": rows("SELECT * FROM implement ORDER BY mode, sort, name"), "vocab": vocab,
+            "modes": db.MODES}
+
+
+def entry_rows(where, args):
+    es = rows(f"""SELECT e.*, w.date, x.display_name, x.mode, x.movement_id, m.name AS movement, m.kind
+                  FROM entry e JOIN workout w ON w.id = e.workout_id JOIN exercise x ON x.id = e.exercise_id
+                  JOIN movement m ON m.id = x.movement_id WHERE {where}""", args)
+    if es:
+        ids = [e["id"] for e in es]
+        sets = rows(f"SELECT * FROM sets WHERE entry_id IN ({','.join('?' * len(ids))}) ORDER BY seq, id", ids)
+        by = {}
+        for s in sets:
+            by.setdefault(s["entry_id"], []).append(s)
+        for e in es:
+            e["options"] = json.loads(e["options"])
+            e["sets"] = by.get(e["id"], [])
+    return es
+
+
+def workout(wid):
+    w = one("SELECT * FROM workout WHERE id = ?", (wid,))
+    if w:
+        w["entries"] = entry_rows("e.workout_id = ? ORDER BY e.seq, e.id", (wid,))
+    return w
+
+
+def workouts(before=None, limit=30):
+    ws = rows(f"""SELECT w.*, (SELECT count(*) FROM entry e WHERE e.workout_id = w.id) AS moves,
+                  (SELECT count(*) FROM sets s JOIN entry e ON e.id = s.entry_id WHERE e.workout_id = w.id) AS sets
+                  FROM workout w {'WHERE w.date < ?' if before else ''} ORDER BY w.date DESC, w.id DESC LIMIT ?""",
+              ((before,) if before else ()) + (limit,))
+    if ws:
+        ids = [w["id"] for w in ws]
+        es = rows(f"""SELECT e.workout_id, x.display_name, m.name AS movement, g.name AS grp FROM entry e
+                      JOIN exercise x ON x.id = e.exercise_id JOIN movement m ON m.id = x.movement_id
+                      JOIN muscle_group g ON g.id = m.muscle_group_id
+                      WHERE e.workout_id IN ({','.join('?' * len(ids))}) ORDER BY e.seq""", ids)
+        for w in ws:
+            mine = [e for e in es if e["workout_id"] == w["id"]]
+            w["groups"] = list(dict.fromkeys(e["grp"] for e in mine))
+            w["names"] = list(dict.fromkeys(e["display_name"] for e in mine))
+    return ws
+
+
+def last_time(q):
+    """Most recent earlier entry with the same exercise + equipment + options, and the most recent with any equipment."""
+    xid = int(q["exercise_id"])
+    before = q.get("before_workout") or 0
+    same = entry_rows("""e.exercise_id = ? AND e.implement = ? AND e.brand = ? AND e.model = ? AND e.options = ?
+                         AND e.workout_id != ? ORDER BY w.date DESC, e.id DESC LIMIT 1""",
+                      (xid, q.get("implement", ""), q.get("brand", ""), q.get("model", ""),
+                       db.canon_options(q.get("options") or "{}"), before))
+    any_ = entry_rows("e.exercise_id = ? AND e.workout_id != ? ORDER BY w.date DESC, e.id DESC LIMIT 1", (xid, before))
+    return {"same": same[0] if same else None, "any": any_[0] if any_ else None}
+
+
+def combos(q):
+    """Equipment + options combinations used for a movement, most recent first."""
+    out = rows("""SELECT e.exercise_id, x.display_name, x.mode, e.implement, e.brand, e.model, e.options,
+                         count(*) AS times, max(w.date) AS last
+                  FROM entry e JOIN workout w ON w.id = e.workout_id JOIN exercise x ON x.id = e.exercise_id
+                  WHERE x.movement_id = ? GROUP BY 1,4,5,6,7 ORDER BY last DESC, times DESC""", (int(q["movement_id"]),))
+    for c in out:
+        c["options"] = json.loads(c["options"])
+    return out
+
+
+def history(q):
+    """Per-day points for every equipment + options combination of one movement."""
+    mid = int(q["movement_id"])
+    es = entry_rows("x.movement_id = ? ORDER BY w.date, e.id", (mid,))
+    series = {}
+    for e in es:
+        key = json.dumps([e["display_name"], e["implement"], e["brand"], e["model"], e["options"]])
+        work = [s for s in e["sets"] if not s["warmup"]] or e["sets"]
+        p = {"date": e["date"], "entry_id": e["id"], "workout_id": e["workout_id"], "sets": len(e["sets"])}
+        if e["kind"] == "cardio":
+            dur = sum(s["duration_s"] or 0 for s in work)
+            dist = sum(s["distance_mi"] or 0 for s in work)
+            p.update(duration_min=round(dur / 60, 1) if dur else None, distance_mi=round(dist, 2) if dist else None,
+                     pace_min_mi=round(dur / 60 / dist, 2) if dur and dist else None,
+                     mph=round(dist / (dur / 3600), 2) if dur and dist else None,
+                     resistance=max((s["resistance"] for s in work if s["resistance"] is not None), default=None),
+                     calories=sum(s["calories"] or 0 for s in work) or None)
+        elif e["kind"] == "timed":
+            p.update(duration_s=max((s["duration_s"] or 0 for s in work), default=None))
+        else:
+            ws = [s for s in work if s["reps"]]
+            p.update(top_weight=max((s["weight_lb"] or 0 for s in ws), default=None),
+                     est_1rm=round(max(((s["weight_lb"] or 0) * (1 + s["reps"] / 30) for s in ws), default=0), 1) or None,
+                     volume=round(sum((s["weight_lb"] or 0) * s["reps"] for s in ws)) or None,
+                     reps=sum(s["reps"] for s in ws) or None)
+        s = series.setdefault(key, {"display_name": e["display_name"], "mode": e["mode"], "implement": e["implement"],
+                                    "brand": e["brand"], "model": e["model"], "options": e["options"],
+                                    "kind": e["kind"], "points": []})
+        if s["points"] and s["points"][-1]["date"] == p["date"]:
+            continue   # one point per day per combination
+        s["points"].append(p)
+    out = sorted(series.values(), key=lambda s: (-len(s["points"]), s["display_name"]))
+    return {"movement": one("SELECT * FROM movement WHERE id = ?", (mid,)), "series": out}
+
+
+# ---------------------------------------------------------------- writes
+def clean_set(body):
+    s = {k: body.get(k) for k in SET_FIELDS if k in body}
+    for k in ("weight_lb", "entered_weight", "distance_mi", "resistance", "incline", "calories", "speed_mph"):
+        if k in s and s[k] not in (None, ""):
+            s[k] = float(s[k])
+        elif k in s:
+            s[k] = None
+    for k in ("reps", "duration_s", "avg_hr", "spm"):
+        if k in s and s[k] not in (None, ""):
+            s[k] = int(float(s[k]))
+        elif k in s:
+            s[k] = None
+    if "entered_weight" in s:
+        unit = s.get("entered_unit") or "lb"
+        s["entered_unit"] = unit
+        w = s["entered_weight"]
+        s["weight_lb"] = None if w is None else round(w * KG, 1) if unit == "kg" else w
+    if "warmup" in s:
+        s["warmup"] = 1 if s["warmup"] else 0
+    if "notes" in s:
+        s["notes"] = s["notes"] or ""
+    return s
+
+
+def post(path, body):
+    if path == "/api/workout":
+        wid = CON.execute("INSERT INTO workout(date, start_time, name, notes) VALUES (?,?,?,?)",
+                          (body.get("date") or time.strftime("%Y-%m-%d"), body.get("start_time") or time.strftime("%H:%M"),
+                           body.get("name", ""), body.get("notes", ""))).lastrowid
+        return workout(wid)
+    if path == "/api/entry":
+        combo = (int(body["workout_id"]), int(body["exercise_id"]), body.get("implement", ""), body.get("brand", ""),
+                 body.get("model", ""), db.canon_options(body.get("options") or {}))
+        ex = one("""SELECT id FROM entry WHERE workout_id=? AND exercise_id=? AND implement=? AND brand=? AND model=?
+                    AND options=?""", combo)
+        if ex:
+            return {"id": ex["id"], "existing": True}
+        seq = CON.execute("SELECT coalesce(max(seq), -1) + 1 FROM entry WHERE workout_id = ?", (combo[0],)).fetchone()[0]
+        eid = CON.execute("""INSERT INTO entry(workout_id, exercise_id, implement, brand, model, options, seq)
+                             VALUES (?,?,?,?,?,?,?)""", combo + (seq,)).lastrowid
+        return {"id": eid, "existing": False}
+    if path == "/api/set":
+        s = clean_set(body)
+        eid = int(body["entry_id"])
+        s["entry_id"] = eid
+        s["seq"] = CON.execute("SELECT coalesce(max(seq), -1) + 1 FROM sets WHERE entry_id = ?", (eid,)).fetchone()[0]
+        s.setdefault("time", time.strftime("%H:%M"))
+        cols = list(s)
+        sid = CON.execute(f"INSERT INTO sets({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                          [s[c] for c in cols]).lastrowid
+        return one("SELECT * FROM sets WHERE id = ?", (sid,))
+    if path == "/api/brand":
+        name = body["name"].strip()
+        CON.execute("INSERT OR IGNORE INTO brand(name, sort) VALUES (?, 50)", (name,))
+        CON.execute("UPDATE brand SET resistance=?, cardio=?, models=? WHERE name=?",
+                    (1 if body.get("resistance") else 0, 1 if body.get("cardio") else 0,
+                     json.dumps([m for m in body.get("models", []) if m]), name))
+        return {"ok": True}
+    if path == "/api/implement":
+        CON.execute("INSERT OR IGNORE INTO implement(name, mode, sort) VALUES (?,?,50)", (body["name"].strip(), body["mode"]))
+        return {"ok": True}
+    if path == "/api/vocab":
+        key = body["key"].strip().lower()
+        CON.execute("INSERT INTO option_vocab(key, label, vals) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET label=excluded.label, vals=excluded.vals",
+                    (key, body.get("label") or key.capitalize(), json.dumps([v for v in body.get("vals", []) if v])))
+        return {"ok": True}
+    if path == "/api/movement":
+        if body.get("id"):
+            CON.execute("UPDATE movement SET option_keys=?, description=?, hidden=?, secondary_groups=? WHERE id=?",
+                        (json.dumps(body.get("option_keys", [])), body.get("description", ""), 1 if body.get("hidden") else 0,
+                         json.dumps(body.get("secondary_groups", [])), int(body["id"])))
+            mid = int(body["id"])
+        else:
+            gid = one("SELECT id FROM muscle_group WHERE name = ?", (body["muscle_group"],))["id"]
+            mid = CON.execute("INSERT INTO movement(name, muscle_group_id, kind, option_keys, description) VALUES (?,?,?,?,?)",
+                              (body["name"].strip(), gid, body.get("kind", "strength"), json.dumps(body.get("option_keys", [])),
+                               body.get("description", ""))).lastrowid
+        for mode, name in (body.get("exercises") or {}).items():
+            CON.execute("INSERT INTO exercise(movement_id, mode, display_name) VALUES (?,?,?) ON CONFLICT(movement_id, mode) DO UPDATE SET display_name=excluded.display_name",
+                        (mid, mode, name.strip()))
+        return {"id": mid}
+    raise KeyError(path)
+
+
+def put(path, body):
+    kind, _, ident = path[len("/api/"):].partition("/")
+    ident = int(ident)
+    if kind == "set":
+        s = clean_set(body)
+        if s:
+            CON.execute(f"UPDATE sets SET {','.join(c + '=?' for c in s)} WHERE id=?", list(s.values()) + [ident])
+        return one("SELECT * FROM sets WHERE id = ?", (ident,))
+    if kind == "workout":
+        for k in ("date", "start_time", "name", "notes"):
+            if k in body:
+                CON.execute(f"UPDATE workout SET {k}=? WHERE id=?", (body[k], ident))
+        return workout(ident)
+    if kind == "entry":
+        if "notes" in body:
+            CON.execute("UPDATE entry SET notes=? WHERE id=?", (body["notes"], ident))
+        return {"ok": True}
+    raise KeyError(path)
+
+
+def delete(path):
+    kind, _, ident = path[len("/api/"):].partition("/")
+    table = {"set": "sets", "entry": "entry", "workout": "workout"}[kind]
+    CON.execute(f"DELETE FROM {table} WHERE id = ?", (int(ident),))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- http
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def allowed(self):
+        ip = ipaddress.ip_address(self.client_address[0])
+        return ip.is_loopback or ip in MESH
+
+    def send(self, code, body, ctype="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def api(self, fn):
+        if not self.allowed():
+            return self.send(403, {"error": "forbidden"})
+        try:
+            with LOCK:
+                out = fn()
+                CON.commit()
+            self.send(200, out)
+        except (KeyError, ValueError, TypeError) as e:
+            CON.rollback()
+            self.send(400, {"error": f"{type(e).__name__}: {e}"})
+
+    def do_GET(self):
+        if not self.allowed():
+            return self.send(403, {"error": "forbidden"})
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        p = u.path
+        if p.startswith("/api/"):
+            routes = {"/api/meta": meta, "/api/workouts": lambda: workouts(q.get("before"), int(q.get("limit", 30))),
+                      "/api/last": lambda: last_time(q), "/api/history": lambda: history(q),
+                      "/api/combos": lambda: combos(q)}
+            if p.startswith("/api/workout/"):
+                return self.api(lambda: workout(int(p.rsplit("/", 1)[1])))
+            if p in routes:
+                return self.api(routes[p])
+            return self.send(404, {"error": "not found"})
+        f = os.path.normpath(os.path.join(STATIC, (p.lstrip("/") or "index.html")))
+        if not f.startswith(STATIC) or not os.path.isfile(f):
+            f = os.path.join(STATIC, "index.html")
+        with open(f, "rb") as fh:
+            self.send(200, fh.read(), TYPES.get(os.path.splitext(f)[1], "application/octet-stream"))
+
+    def do_POST(self):
+        b = self.body()
+        self.api(lambda: post(urlparse(self.path).path, b))
+
+    def do_PUT(self):
+        b = self.body()
+        self.api(lambda: put(urlparse(self.path).path, b))
+
+    def do_DELETE(self):
+        self.api(lambda: delete(urlparse(self.path).path))
+
+
+def meshnet_ip():
+    out = subprocess.run(["ifconfig"], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        p = line.split()
+        if p[:1] == ["inet"] and "0xffc00000" in line and ipaddress.ip_address(p[1]) in MESH:
+            return p[1]
+
+
+def serve(ip):
+    ThreadingHTTPServer.daemon_threads = True
+    ThreadingHTTPServer((ip, PORT), Handler).serve_forever()
+
+
+def main():
+    global CON
+    os.makedirs(os.path.dirname(db.DB_PATH), exist_ok=True)
+    b = db.backup()
+    CON = db.connect()
+    db.init(CON)
+    ips = ["127.0.0.1"] + ([m] if (m := meshnet_ip()) else [])
+    for ip in ips:
+        threading.Thread(target=serve, args=(ip,), daemon=True).start()
+    print("Workout Logs on " + ", ".join(f"http://{ip}:{PORT}/" for ip in ips) + (f"  (backup: {os.path.basename(b)})" if b else ""), flush=True)
+    if len(ips) == 1:
+        print("Meshnet address not found: only this Mac can open it. Turn Meshnet on and restart.", flush=True)
+    threading.Event().wait()
+
+
+if __name__ == "__main__":
+    main()

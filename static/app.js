@@ -1,0 +1,623 @@
+"use strict";
+// Workout Logs front end. Plain JS, no build step.
+const $ = (s, el = document) => el.querySelector(s);
+const view = $("#view");
+let META = null;
+
+// ------------------------------------------------------------ helpers
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const get = p => api("GET", p);
+function h(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; }
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function num(x) { if (x == null || x === "") return ""; const n = Number(x); return Number.isInteger(n) ? String(n) : String(+n.toFixed(2)); }
+function today() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function nice(date) {
+  const d = new Date(date + "T12:00");
+  return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: date.slice(0, 4) === today().slice(0, 4) ? undefined : "numeric" });
+}
+function toast(msg) { const t = h(`<div class="toast">${esc(msg)}</div>`); document.body.append(t); setTimeout(() => t.remove(), 1800); }
+function equip(e) { return e.implement || [e.brand, e.model].filter(Boolean).join(" ") || ""; }
+function optTags(o) { return Object.entries(o || {}).map(([k, v]) => `<span class="tag">${esc(v === "yes" ? (META.vocab[k]?.label || k) : v)}</span>`).join(""); }
+function moveTags(e) { const q = equip(e); return (q ? `<span class="tag">${esc(q)}</span>` : "") + optTags(e.options); }
+function movement(id) { return META.movements.find(m => m.id === id); }
+function exercisesOf(mid) { return META.exercises.filter(x => x.movement_id === mid); }
+function kindOf(e) { return e.kind || movement(e.movement_id)?.kind || "strength"; }
+function mins(s) { return s == null ? "" : num(s / 60); }
+
+function setText(s, kind) {
+  const bits = [];
+  if (kind === "cardio") {
+    if (s.duration_s) bits.push(`${mins(s.duration_s)} min`);
+    if (s.distance_mi) bits.push(`${num(s.distance_mi)} mi`);
+    if (s.resistance != null) bits.push(`level ${num(s.resistance)}`);
+    if (s.incline != null) bits.push(`incline ${num(s.incline)}`);
+    if (s.calories) bits.push(`${num(s.calories)} cal`);
+    if (s.avg_hr) bits.push(`${s.avg_hr} bpm`);
+    if (s.spm) bits.push(`${s.spm} spm`);
+    if (s.speed_mph) bits.push(`${num(s.speed_mph)} mph`);
+    if (s.weight_lb) bits.push(`${num(s.weight_lb)} lb`);
+    if (s.reps) bits.push(`× ${s.reps}`);
+  } else if (kind === "timed") {
+    if (s.duration_s) bits.push(`${s.duration_s} s`);
+    if (s.weight_lb) bits.push(`+${num(s.weight_lb)} lb`);
+  } else {
+    const w = s.weight_lb != null ? (s.entered_unit === "kg" ? `${num(s.entered_weight)} kg <span class="mute small">(${num(s.weight_lb)} lb)</span>` : `${num(s.weight_lb)} lb`) : "";
+    bits.push([w, s.reps != null ? `× ${s.reps}` : ""].filter(Boolean).join(" "));
+    if (s.duration_s) bits.push(`${s.duration_s} s`);
+  }
+  return bits.join(" · ") || "—";
+}
+function setsLine(e) { return e.sets.map(s => setText(s, kindOf(e)).replace(/<[^>]+>/g, "")).join(",  "); }
+
+// ------------------------------------------------------------ sheet (bottom panel with steps)
+const sheet = { stack: [] };
+function openSheet(title, render) { sheet.stack = []; pushSheet(title, render); $("#sheet").hidden = false; }
+function pushSheet(title, render) { sheet.stack.push({ title, render }); drawSheet(); }
+function drawSheet() {
+  const top = sheet.stack[sheet.stack.length - 1];
+  $("#sheet-title").textContent = top.title;
+  $("#sheet-back").style.visibility = sheet.stack.length > 1 ? "visible" : "hidden";
+  const body = $("#sheet-body"); body.innerHTML = ""; top.render(body);
+  $(".sheet-card").scrollTop = 0;
+}
+function closeSheet() { $("#sheet").hidden = true; sheet.stack = []; }
+$("#sheet-close").onclick = closeSheet;
+$("#sheet-back").onclick = () => { if (sheet.stack.length > 1) { sheet.stack.pop(); drawSheet(); } };
+$("#sheet").onclick = e => { if (e.target.id === "sheet") closeSheet(); };
+
+// ------------------------------------------------------------ router
+async function route() {
+  const hash = location.hash.slice(1) || "/";
+  const [, page, arg] = hash.split("/");
+  document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.tab === (page || "today") || (page === "workout" && a.dataset.tab === "history")));
+  $("#sub").textContent = "";
+  closeSheet();
+  view.innerHTML = '<p class="mute">Loading…</p>';
+  try {
+    if (!META) META = await get("/api/meta");
+    if (!page) await showToday();
+    else if (page === "workout") await showWorkout(+arg);
+    else if (page === "history") await showHistory();
+    else if (page === "charts") await showCharts(arg ? decodeURIComponent(arg) : null);
+    else if (page === "settings") await showSettings();
+  } catch (e) { view.innerHTML = `<p style="color:var(--bad)">${esc(e.message)}</p>`; }
+}
+window.addEventListener("hashchange", route);
+async function refreshMeta() { META = await get("/api/meta"); }
+
+// ------------------------------------------------------------ today
+async function showToday() {
+  $("#title").textContent = "Today";
+  const ws = await get("/api/workouts?limit=8");
+  const mine = ws.find(w => w.date === today() && w.source === "app");
+  if (mine) return showWorkout(mine.id, true);
+  view.innerHTML = "";
+  const start = h(`<div class="card"><p style="margin-top:0">No workout logged today.</p><button class="big">Start workout</button></div>`);
+  start.querySelector("button").onclick = async () => { const w = await api("POST", "/api/workout", {}); await showWorkout(w.id, true); };
+  view.append(start, h(`<h2>Recent</h2>`), workoutList(ws.slice(0, 6)));
+}
+
+function workoutList(ws) {
+  const box = h(`<div class="list"></div>`);
+  for (const w of ws) {
+    box.append(h(`<a class="card" href="#/workout/${w.id}"><div class="row"><b class="grow">${esc(nice(w.date))}</b><span class="mute small">${w.moves} moves · ${w.sets} sets</span></div>
+      <div class="small mute">${esc(w.groups.join(" · ") || w.name)}</div><div class="small">${esc(w.names.slice(0, 6).join(", "))}${w.names.length > 6 ? "…" : ""}</div></a>`));
+  }
+  return box;
+}
+
+// ------------------------------------------------------------ one workout
+async function showWorkout(id, isToday) {
+  const w = await get(`/api/workout/${id}`);
+  $("#title").textContent = isToday ? "Today" : nice(w.date);
+  $("#sub").textContent = w.name || "";
+  view.innerHTML = "";
+  const head = h(`<div class="card"><div class="row wrap"><input class="grow" style="min-width:150px" placeholder="Workout name (optional)" value="${esc(w.name)}">
+    <input type="date" style="width:auto" value="${w.date}"></div></div>`);
+  const [nameIn, dateIn] = head.querySelectorAll("input");
+  nameIn.onchange = () => api("PUT", `/api/workout/${id}`, { name: nameIn.value }).then(() => ($("#sub").textContent = nameIn.value));
+  dateIn.onchange = () => api("PUT", `/api/workout/${id}`, { date: dateIn.value }).then(() => toast("Date changed"));
+  view.append(head);
+  for (const e of w.entries) view.append(moveCard(e, w));
+  const add = h(`<button class="big">+ Add move</button>`);
+  add.onclick = () => addMove(w);
+  view.append(add);
+  const del = h(`<p style="text-align:center"><button class="danger">Delete this workout</button></p>`);
+  del.querySelector("button").onclick = async () => {
+    if (!confirm(`Delete the workout on ${nice(w.date)} with ${w.entries.length} moves? This can't be undone.`)) return;
+    await api("DELETE", `/api/workout/${id}`); location.hash = "#/history";
+  };
+  view.append(del);
+}
+
+function moveCard(e, w) {
+  const kind = kindOf(e);
+  const card = h(`<div class="card move"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="soft">+ Set</button></div>
+    <div>${moveTags(e)}</div><div class="sets"></div><div class="last"></div></div>`);
+  const sets = card.querySelector(".sets");
+  e.sets.forEach((s, i) => {
+    const row = h(`<div class="set"><span class="n">${i + 1}</span><span class="grow">${setText(s, kind)}</span>${s.warmup ? '<span class="w">warm-up</span>' : ""}</div>`);
+    row.onclick = () => setSheet(e, w, s);
+    sets.append(row);
+  });
+  card.querySelector("button").onclick = () => setSheet(e, w);
+  const q = new URLSearchParams({ exercise_id: e.exercise_id, implement: e.implement, brand: e.brand, model: e.model, options: JSON.stringify(e.options), before_workout: w.id });
+  get(`/api/last?${q}`).then(r => {
+    e.lastTime = r;
+    const l = r.same;
+    if (l) card.querySelector(".last").textContent = `Last time (${nice(l.date)}): ${setsLine(l)}`;
+    else if (r.any) card.querySelector(".last").textContent = `First time with this setup. Last ${r.any.display_name} (${equip(r.any) || "—"}, ${nice(r.any.date)}): ${setsLine(r.any)}`;
+    else card.querySelector(".last").textContent = "First time.";
+  });
+  if (!e.sets.length) {
+    const rm = h(`<button class="danger small">Remove move</button>`);
+    rm.onclick = async () => { await api("DELETE", `/api/entry/${e.id}`); showWorkout(w.id, w.date === today()); };
+    card.append(rm);
+  }
+  return card;
+}
+
+// ------------------------------------------------------------ set entry
+function stepper(label, value, step, attrs = "") {
+  return `<div><label>${label}</label><div class="step"><button type="button" data-d="-${step}">−</button><input type="number" inputmode="decimal" ${attrs} value="${esc(value)}"><button type="button" data-d="${step}">+</button></div></div>`;
+}
+function wireSteppers(el) {
+  el.querySelectorAll(".step").forEach(st => {
+    const inp = st.querySelector("input");
+    st.querySelectorAll("button").forEach(b => b.onclick = () => { inp.value = num(Math.max(0, (Number(inp.value) || 0) + Number(b.dataset.d))); });
+  });
+}
+
+function setSheet(e, w, existing) {
+  const kind = kindOf(e);
+  const prev = existing || e.sets[e.sets.length - 1] || (e.lastTime?.same?.sets || []).find(s => !s.warmup) || {};
+  openSheet(existing ? `Edit set` : `${e.display_name} · set ${e.sets.length + 1}`, body => {
+    let unit = existing?.entered_unit || "lb";
+    const wval = () => existing ? (unit === "kg" ? existing.entered_weight : existing.weight_lb) : prev.weight_lb;
+    const form = h(`<div></div>`);
+    form.append(h(`<div class="desc">${esc(e.display_name)} ${moveTags(e)}</div>`));
+    if (kind === "cardio") {
+      form.append(h(`<div class="fields">
+        <div><label>Minutes</label><input data-k="duration_min" type="number" inputmode="decimal" value="${esc(mins(prev.duration_s))}"></div>
+        <div><label>Distance (mi)</label><input data-k="distance_mi" type="number" inputmode="decimal" value="${esc(existing ? num(existing.distance_mi) : "")}"></div>
+        <div><label>Resistance level</label><input data-k="resistance" type="number" inputmode="decimal" value="${esc(num(prev.resistance))}"></div>
+        <div><label>Incline</label><input data-k="incline" type="number" inputmode="decimal" value="${esc(num(prev.incline))}"></div>
+        <div><label>Calories</label><input data-k="calories" type="number" inputmode="decimal" value="${esc(existing ? num(existing.calories) : "")}"></div>
+        <div><label>Avg heart rate</label><input data-k="avg_hr" type="number" inputmode="numeric" value="${esc(existing ? existing.avg_hr ?? "" : "")}"></div>
+        <div><label>Steps/min</label><input data-k="spm" type="number" inputmode="numeric" value="${esc(existing ? existing.spm ?? "" : "")}"></div>
+        <div><label>Speed (mph)</label><input data-k="speed_mph" type="number" inputmode="decimal" value="${esc(existing ? num(existing.speed_mph) : "")}"></div></div>`));
+    } else if (kind === "timed") {
+      form.append(h(`<div class="fields">${stepper("Seconds", prev.duration_s ?? 30, 5, 'data-k="duration_s"')}${stepper("Added weight (lb)", num(prev.weight_lb), 5, 'data-k="weight"')}</div>`));
+    } else {
+      form.append(h(`<div class="fields">${stepper(`Weight`, num(wval()), 5, 'data-k="weight"')}${stepper("Reps", prev.reps ?? 10, 1, 'data-k="reps"')}</div>`));
+      const u = h(`<div class="row" style="margin-top:6px"><span class="mute small grow">Unit</span><div class="chips"><button class="chip" data-u="lb">lb</button><button class="chip" data-u="kg">kg (this set only)</button></div></div>`);
+      const drawU = () => u.querySelectorAll("[data-u]").forEach(b => b.classList.toggle("on", b.dataset.u === unit));
+      u.querySelectorAll("[data-u]").forEach(b => b.onclick = () => { unit = b.dataset.u; drawU(); });
+      drawU(); form.append(u);
+    }
+    const warm = !!existing?.warmup;
+    form.append(h(`<div class="chips"><button class="chip ${warm ? "on" : ""}" data-warm>Warm-up</button></div>`));
+    form.append(h(`<div><label>Notes</label><input data-k="notes" value="${esc(existing?.notes || "")}"></div>`));
+    const save = h(`<button class="big" style="margin-top:14px">${existing ? "Save" : "Add set"}</button>`);
+    form.append(save);
+    if (existing) {
+      const del = h(`<p style="text-align:center"><button class="danger">Delete set</button></p>`);
+      del.querySelector("button").onclick = async () => { await api("DELETE", `/api/set/${existing.id}`); closeSheet(); showWorkout(w.id, w.date === today()); };
+      form.append(del);
+    }
+    wireSteppers(form);
+    const wb = form.querySelector("[data-warm]"); wb.onclick = () => wb.classList.toggle("on");
+    save.onclick = async () => {
+      const v = k => form.querySelector(`[data-k="${k}"]`)?.value ?? "";
+      const out = { warmup: wb.classList.contains("on"), notes: v("notes") };
+      if (kind === "cardio") {
+        Object.assign(out, { duration_s: v("duration_min") === "" ? null : Math.round(Number(v("duration_min")) * 60) });
+        for (const k of ["distance_mi", "resistance", "incline", "calories", "avg_hr", "spm", "speed_mph"]) out[k] = v(k);
+      } else if (kind === "timed") {
+        Object.assign(out, { duration_s: v("duration_s"), entered_weight: v("weight"), entered_unit: "lb" });
+      } else {
+        Object.assign(out, { entered_weight: v("weight"), entered_unit: unit, reps: v("reps") });
+      }
+      save.disabled = true;
+      if (existing) await api("PUT", `/api/set/${existing.id}`, out);
+      else await api("POST", "/api/set", { entry_id: e.id, ...out });
+      closeSheet(); showWorkout(w.id, w.date === today());
+    };
+    body.append(form);
+  });
+}
+
+// ------------------------------------------------------------ add a move
+function addMove(w) {
+  openSheet("Add move", body => {
+    body.append(h(`<h2>Muscle group</h2>`));
+    const g = h(`<div class="grid"></div>`);
+    for (const gr of META.groups) {
+      const b = h(`<button>${esc(gr.name)}</button>`);
+      b.onclick = () => pushSheet(gr.name, b2 => pickMovement(b2, gr, w));
+      g.append(b);
+    }
+    body.append(g);
+  });
+}
+
+function pickMovement(body, gr, w) {
+  const main = META.movements.filter(m => m.muscle_group_id === gr.id && !m.hidden);
+  const sec = META.movements.filter(m => m.muscle_group_id !== gr.id && !m.hidden && m.secondary_groups.includes(gr.name));
+  const sort = a => a.sort((x, y) => (y.last || "").localeCompare(x.last || "") || y.times - x.times);
+  const list = h(`<div class="pick"></div>`);
+  const add = (m, note) => {
+    const b = h(`<button><span>${esc(m.name)}${note ? ` <small>${note}</small>` : ""}</span><small>${m.last ? nice(m.last) : "never"}</small></button>`);
+    b.onclick = () => pushSheet(m.name, b2 => pickCombo(b2, m, w));
+    list.append(b);
+  };
+  sort(main).forEach(m => add(m));
+  sort(sec).forEach(m => add(m, "(also " + esc(movement(m.id) && META.groups.find(g => g.id === m.muscle_group_id).name) + ")"));
+  body.append(list);
+}
+
+async function pickCombo(body, m, w) {
+  const combos = await get(`/api/combos?movement_id=${m.id}`);
+  if (m.description) body.append(h(`<p class="desc">${esc(m.description)}</p>`));
+  if (combos.length) {
+    body.append(h(`<h2>Done before</h2>`));
+    const list = h(`<div class="pick"></div>`);
+    for (const c of combos.slice(0, 10)) {
+      const b = h(`<button><span>${esc(c.display_name)}<br>${moveTags(c)}</span><small>${nice(c.last)}<br>${c.times}×</small></button>`);
+      b.onclick = () => startEntry(w, c);
+      list.append(b);
+    }
+    body.append(list);
+  }
+  const xs = exercisesOf(m.id);
+  body.append(h(`<h2>${combos.length ? "Something different" : "Choose"}</h2>`));
+  const list = h(`<div class="pick"></div>`);
+  for (const x of xs) {
+    const b = h(`<button><span>${esc(x.display_name)}</span><small>${esc(x.mode)}</small></button>`);
+    b.onclick = () => pushSheet(x.display_name, b2 => pickSetup(b2, m, x, w));
+    list.append(b);
+  }
+  body.append(list);
+}
+
+function pickSetup(body, m, x, w) {
+  const state = { implement: "", brand: "", model: "", options: {} };
+  const mode = x.mode;
+  const draw = () => {
+    body.innerHTML = "";
+    if (["Machine", "Cable", "Cardio"].includes(mode)) {
+      const brands = META.brands.filter(b => mode === "Cardio" ? b.cardio : b.resistance);
+      body.append(h(`<h2>Brand</h2>`));
+      const c = h(`<div class="chips"></div>`);
+      for (const b of brands) {
+        const el = h(`<button class="chip ${state.brand === b.name ? "on" : ""}">${esc(b.name)}</button>`);
+        el.onclick = () => { state.brand = state.brand === b.name ? "" : b.name; state.model = ""; state.implement = ""; draw(); };
+        c.append(el);
+      }
+      body.append(c);
+      const br = brands.find(b => b.name === state.brand);
+      if (br && br.models.length) {
+        body.append(h(`<label>Model (optional)</label>`));
+        const mc = h(`<div class="chips"></div>`);
+        for (const md of br.models) {
+          const el = h(`<button class="chip ${state.model === md ? "on" : ""}">${esc(md)}</button>`);
+          el.onclick = () => { state.model = state.model === md ? "" : md; draw(); };
+          mc.append(el);
+        }
+        body.append(mc);
+      }
+    }
+    if (["Free weight", "Bodyweight", "Cardio"].includes(mode)) {
+      body.append(h(`<h2>${mode === "Cardio" ? "Or not a machine" : "Equipment"}</h2>`));
+      const c = h(`<div class="chips"></div>`);
+      for (const im of META.implements.filter(i => i.mode === mode)) {
+        const el = h(`<button class="chip ${state.implement === im.name ? "on" : ""}">${esc(im.name)}</button>`);
+        el.onclick = () => { state.implement = state.implement === im.name ? "" : im.name; if (state.implement) { state.brand = ""; state.model = ""; } draw(); };
+        c.append(el);
+      }
+      body.append(c);
+    }
+    for (const k of m.option_keys) {
+      const voc = META.vocab[k] || { label: k, vals: [] };
+      if (!voc.vals.length) continue;
+      body.append(h(`<label>${esc(voc.label)}</label>`));
+      const c = h(`<div class="chips"></div>`);
+      for (const v of voc.vals) {
+        const el = h(`<button class="chip ${state.options[k] === v ? "on" : ""}">${esc(v)}</button>`);
+        el.onclick = () => { state.options[k] = state.options[k] === v ? "" : v; draw(); };
+        c.append(el);
+      }
+      body.append(c);
+    }
+    const go = h(`<button class="big" style="margin-top:16px">Start ${esc(x.display_name)}</button>`);
+    go.onclick = () => startEntry(w, { exercise_id: x.id, ...state });
+    body.append(go);
+  };
+  draw();
+}
+
+async function startEntry(w, c) {
+  const r = await api("POST", "/api/entry", { workout_id: w.id, exercise_id: c.exercise_id, implement: c.implement || "", brand: c.brand || "", model: c.model || "", options: c.options || {} });
+  closeSheet();
+  await showWorkout(w.id, w.date === today());
+  if (r.existing) toast("Already in this workout, added below it");
+  const fresh = await get(`/api/workout/${w.id}`);
+  const e = fresh.entries.find(x => x.id === r.id);
+  const q = new URLSearchParams({ exercise_id: e.exercise_id, implement: e.implement, brand: e.brand, model: e.model, options: JSON.stringify(e.options), before_workout: w.id });
+  e.lastTime = await get(`/api/last?${q}`);
+  setSheet(e, fresh);
+}
+
+// ------------------------------------------------------------ history
+async function showHistory() {
+  $("#title").textContent = "History";
+  view.innerHTML = "";
+  let ws = await get("/api/workouts?limit=40");
+  const box = h(`<div></div>`);
+  view.append(box);
+  const more = h(`<button class="soft big">Older</button>`);
+  const draw = list => { box.append(workoutList(list)); if (list.length < 40) more.remove(); };
+  draw(ws);
+  more.onclick = async () => { const next = await get(`/api/workouts?limit=40&before=${ws[ws.length - 1].date}`); ws = ws.concat(next); draw(next); };
+  view.append(more);
+}
+
+// ------------------------------------------------------------ charts
+const COLORS = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d", "#475569", "#ea580c"];
+const METRICS = {
+  strength: [["est_1rm", "Est. 1-rep max (lb)"], ["top_weight", "Heaviest set (lb)"], ["volume", "Volume (lb × reps)"], ["reps", "Total reps"]],
+  cardio: [["distance_mi", "Distance (mi)"], ["mph", "Speed (mph)"], ["resistance", "Resistance level"], ["calories", "Calories"], ["duration_min", "Minutes"]],
+  timed: [["duration_s", "Seconds"]],
+};
+const chartState = { group: null, movement: null, metric: null, range: "all", shown: new Map() };
+const DEFAULT_LINES = 4;   // the most-logged setups are shown; the rest start hidden
+
+async function showCharts(mid) {
+  $("#title").textContent = "Charts";
+  view.innerHTML = "";
+  if (mid) { chartState.movement = +mid; chartState.group = movement(+mid).muscle_group_id; }
+  const gchips = h(`<div class="chips"></div>`);
+  for (const g of META.groups) {
+    const b = h(`<button class="chip ${chartState.group === g.id ? "on" : ""}">${esc(g.name)}</button>`);
+    b.onclick = () => { chartState.group = g.id; chartState.movement = null; showCharts(); };
+    gchips.append(b);
+  }
+  view.append(gchips);
+  if (!chartState.group) { view.append(h(`<p class="mute">Pick a muscle group.</p>`)); return; }
+  const ms = META.movements.filter(m => m.muscle_group_id === chartState.group && m.times).sort((a, b) => b.times - a.times);
+  const mchips = h(`<div class="chips"></div>`);
+  for (const m of ms) {
+    const b = h(`<button class="chip ${chartState.movement === m.id ? "on" : ""}">${esc(m.name)}</button>`);
+    b.onclick = () => { location.hash = `#/charts/${m.id}`; };
+    mchips.append(b);
+  }
+  view.append(mchips);
+  if (!chartState.movement) return;
+  const data = await get(`/api/history?movement_id=${chartState.movement}`);
+  const kind = data.movement.kind;
+  const metrics = METRICS[kind];
+  if (!metrics.some(([k]) => k === chartState.metric)) chartState.metric = metrics[0][0];
+  const card = h(`<div class="card"></div>`);
+  const mc = h(`<div class="chips"></div>`);
+  for (const [k, label] of metrics) {
+    const b = h(`<button class="chip ${chartState.metric === k ? "on" : ""}">${esc(label)}</button>`);
+    b.onclick = () => { chartState.metric = k; showCharts(chartState.movement); };
+    mc.append(b);
+  }
+  const rc = h(`<div class="chips"></div>`);
+  for (const [k, label] of [["3m", "3 months"], ["1y", "1 year"], ["3y", "3 years"], ["all", "All"]]) {
+    const b = h(`<button class="chip ${chartState.range === k ? "on" : ""}">${label}</button>`);
+    b.onclick = () => { chartState.range = k; showCharts(chartState.movement); };
+    rc.append(b);
+  }
+  card.append(mc, rc);
+  const cutoff = { "3m": 91, "1y": 365, "3y": 1096 }[chartState.range];
+  const since = cutoff ? new Date(Date.now() - cutoff * 864e5).toISOString().slice(0, 10) : "0000";
+  const series = data.series.map((s, i) => ({ ...s, color: COLORS[i % COLORS.length], key: JSON.stringify([s.display_name, equip(s), s.options]),
+    pts: s.points.filter(p => p.date >= since && p[chartState.metric] != null) })).filter(s => s.pts.length);
+  if (!series.length) { card.append(h(`<p class="mute">Nothing in this range.</p>`)); view.append(card); return; }
+  const readout = h(`<div class="small" style="min-height:20px;margin-top:6px">Tap the chart to read a point.</div>`);
+  const visible = (s, i) => chartState.shown.has(s.key) ? chartState.shown.get(s.key) : i < DEFAULT_LINES;
+  card.append(drawChart(series.filter(visible), readout), readout);
+  const leg = h(`<div class="legend"></div>`);
+  series.forEach((s, i) => {
+    const best = Math.max(...s.pts.map(p => p[chartState.metric]));
+    const b = h(`<button class="${visible(s, i) ? "" : "off"}"><span class="sw" style="background:${s.color}"></span><span class="grow">${esc(s.display_name)} ${moveTags(s)}</span><span class="mute small">${s.pts.length} days · best ${num(best)}</span></button>`);
+    b.onclick = () => { chartState.shown.set(s.key, !visible(s, i)); showCharts(chartState.movement); };
+    leg.append(b);
+  });
+  card.append(leg);
+  view.append(card);
+  view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged are shown; tap any setup in the list to show or hide it. Warm-up sets are left out. Lines break where more than 3 months pass.</p>`));
+}
+
+function drawChart(series, readout) {
+  const W = Math.max(340, Math.min(680, view.clientWidth - 26)), H = W < 500 ? 280 : 300, L = 40, R = 8, T = 10, B = 26;
+  const metric = chartState.metric;
+  const all = series.flatMap(s => s.pts);
+  if (!all.length) return h(`<p class="mute">All lines are hidden.</p>`);
+  const t = d => new Date(d + "T12:00").getTime();
+  let x0 = Math.min(...all.map(p => t(p.date))), x1 = Math.max(...all.map(p => t(p.date)));
+  if (x0 === x1) { x0 -= 864e5 * 15; x1 += 864e5 * 15; }
+  let y0 = Math.min(...all.map(p => p[metric])), y1 = Math.max(...all.map(p => p[metric]));
+  const pad = (y1 - y0) * 0.08 || Math.max(1, y1 * 0.1); y0 = Math.max(0, y0 - pad); y1 += pad;
+  const X = v => L + (v - x0) / (x1 - x0) * (W - L - R), Y = v => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+  const step = niceStep((y1 - y0) / 4);
+  for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step)
+    svg += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/><text x="${L - 6}" y="${Y(v) + 4}" font-size="11" text-anchor="end" fill="currentColor" opacity=".6">${num(v)}</text>`;
+  const span = (x1 - x0) / 864e5, ticks = [];
+  const d0 = new Date(x0), d1 = new Date(x1);
+  if (span > 500) for (let y = d0.getFullYear() + 1; y <= d1.getFullYear(); y++) ticks.push([new Date(y, 0, 1), String(y)]);
+  else for (let d = new Date(d0.getFullYear(), d0.getMonth() + 1, 1); d <= d1; d = new Date(d.getFullYear(), d.getMonth() + (span > 200 ? 2 : 1), 1)) ticks.push([d, d.toLocaleDateString(undefined, { month: "short" })]);
+  const every = Math.ceil(ticks.length / 9);
+  ticks.forEach(([d, label], i) => { if (i % every === 0) svg += `<text x="${X(d.getTime())}" y="${H - 8}" font-size="11" text-anchor="middle" fill="currentColor" opacity=".6">${label}</text>`; });
+  for (const s of series) {
+    // break the line where more than ~3 months pass between points
+    let seg = [];
+    const flush = () => { if (seg.length > 1) svg += `<polyline fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" points="${seg.join(" ")}"/>`; seg = []; };
+    s.pts.forEach((p, i) => {
+      if (i && t(p.date) - t(s.pts[i - 1].date) > 92 * 864e5) flush();
+      seg.push(`${X(t(p.date)).toFixed(1)},${Y(p[metric]).toFixed(1)}`);
+    });
+    flush();
+    for (const p of s.pts) svg += `<circle cx="${X(t(p.date)).toFixed(1)}" cy="${Y(p[metric]).toFixed(1)}" r="${s.pts.length > 120 ? 1.6 : 3}" fill="${s.color}"/>`;
+  }
+  svg += `<line id="cursor" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="currentColor" opacity="0"/></svg>`;
+  const el = h(`<div style="color:var(--ink)">${svg}</div>`);
+  const svgEl = el.querySelector("svg");
+  svgEl.addEventListener("click", ev => {
+    const r = svgEl.getBoundingClientRect(), px = (ev.clientX - r.left) / r.width * W, py = (ev.clientY - r.top) / r.height * H;
+    let best = null;
+    for (const s of series) for (const p of s.pts) {
+      const d = Math.hypot((X(t(p.date)) - px) / 2, Y(p[metric]) - py);
+      if (!best || d < best.d) best = { d, s, p };
+    }
+    if (!best) return;
+    const c = svgEl.querySelector("#cursor"); c.setAttribute("x1", X(t(best.p.date))); c.setAttribute("x2", X(t(best.p.date))); c.setAttribute("opacity", ".3");
+    readout.innerHTML = `<span class="sw" style="display:inline-block;vertical-align:-2px;background:${best.s.color}"></span> <b>${num(best.p[metric])}</b> · ${esc(nice(best.p.date))} · ${esc(best.s.display_name)} ${esc(equip(best.s))} · <a href="#/workout/${best.p.workout_id}">open workout</a>`;
+  });
+  return el;
+}
+function niceStep(raw) { const p = Math.pow(10, Math.floor(Math.log10(raw || 1))); const f = raw / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; }
+
+// ------------------------------------------------------------ settings
+async function showSettings() {
+  $("#title").textContent = "Settings";
+  view.innerHTML = "";
+  // brands
+  view.append(h(`<h2>Brands</h2>`), h(`<p class="desc">Resistance brands are offered for machine and cable moves, cardio brands for cardio. A brand can be on both lists.</p>`));
+  const bcard = h(`<div class="card"></div>`);
+  for (const b of META.brands) {
+    const row = h(`<div style="border-bottom:1px solid var(--line);padding:6px 0"><div class="row"><b class="grow">${esc(b.name)}</b>
+      <button class="chip ${b.resistance ? "on" : ""}" data-f="resistance">Resistance</button><button class="chip ${b.cardio ? "on" : ""}" data-f="cardio">Cardio</button></div>
+      <input placeholder="Models, comma separated (optional)" value="${esc(b.models.join(", "))}"></div>`);
+    const save = async () => {
+      await api("POST", "/api/brand", { name: b.name, resistance: row.querySelector('[data-f="resistance"]').classList.contains("on"),
+        cardio: row.querySelector('[data-f="cardio"]').classList.contains("on"), models: row.querySelector("input").value.split(",").map(s => s.trim()) });
+      await refreshMeta(); toast(`Saved ${b.name}`);
+    };
+    row.querySelectorAll("[data-f]").forEach(c => c.onclick = () => { c.classList.toggle("on"); save(); });
+    row.querySelector("input").onchange = save;
+    bcard.append(row);
+  }
+  const addB = h(`<div class="row" style="margin-top:8px"><input class="grow" placeholder="New brand"><button>Add</button></div>`);
+  addB.querySelector("button").onclick = async () => {
+    const name = addB.querySelector("input").value.trim(); if (!name) return;
+    await api("POST", "/api/brand", { name, resistance: true, cardio: false, models: [] }); await refreshMeta(); showSettings();
+  };
+  bcard.append(addB); view.append(bcard);
+
+  // implements
+  view.append(h(`<h2>Free weights, bodyweight and other equipment</h2>`));
+  const icard = h(`<div class="card"></div>`);
+  for (const mode of ["Free weight", "Bodyweight", "Cardio"]) {
+    icard.append(h(`<label>${mode}</label>`), h(`<div class="chips">${META.implements.filter(i => i.mode === mode).map(i => `<span class="chip">${esc(i.name)}</span>`).join("")}</div>`));
+  }
+  const addI = h(`<div class="row"><input class="grow" placeholder="New equipment"><select style="width:auto"><option>Free weight</option><option>Bodyweight</option><option>Cardio</option></select><button>Add</button></div>`);
+  addI.querySelector("button").onclick = async () => {
+    const name = addI.querySelector("input").value.trim(); if (!name) return;
+    await api("POST", "/api/implement", { name, mode: addI.querySelector("select").value }); await refreshMeta(); showSettings();
+  };
+  icard.append(addI); view.append(icard);
+
+  // option lists
+  view.append(h(`<h2>Option lists</h2>`), h(`<p class="desc">The choices offered for each option when logging, comma separated.</p>`));
+  const ocard = h(`<div class="card"></div>`);
+  for (const [k, v] of Object.entries(META.vocab).sort()) {
+    const row = h(`<div><label>${esc(v.label)} <span class="mute">(${esc(k)})</span></label><input value="${esc(v.vals.join(", "))}"></div>`);
+    row.querySelector("input").onchange = async ev => {
+      await api("POST", "/api/vocab", { key: k, label: v.label, vals: ev.target.value.split(",").map(s => s.trim()) }); await refreshMeta(); toast(`Saved ${v.label}`);
+    };
+    ocard.append(row);
+  }
+  const addO = h(`<div class="row" style="margin-top:10px"><input class="grow" placeholder="New option name, e.g. tempo"><button>Add</button></div>`);
+  addO.querySelector("button").onclick = async () => {
+    const key = addO.querySelector("input").value.trim(); if (!key) return;
+    await api("POST", "/api/vocab", { key, label: key[0].toUpperCase() + key.slice(1), vals: [] }); await refreshMeta(); showSettings();
+  };
+  ocard.append(addO); view.append(ocard);
+
+  // movements
+  view.append(h(`<h2>Moves</h2>`), h(`<p class="desc">Tap a move to change its options, description, extra muscle groups or the names of its free-weight / machine / cable versions.</p>`));
+  for (const g of META.groups) {
+    const card = h(`<div class="card"><b>${esc(g.name)}</b><div class="pick" style="margin-top:6px"></div></div>`);
+    const list = card.querySelector(".pick");
+    for (const m of META.movements.filter(m => m.muscle_group_id === g.id).sort((a, b) => b.times - a.times)) {
+      const b = h(`<button><span>${esc(m.name)}${m.hidden ? " <small>(hidden)</small>" : ""}</span><small>${m.times} times</small></button>`);
+      b.onclick = () => editMovement(m);
+      list.append(b);
+    }
+    const nb = h(`<button class="soft">+ New move in ${esc(g.name)}</button>`);
+    nb.onclick = () => editMovement({ name: "", muscle_group_id: g.id, option_keys: [], secondary_groups: [], description: "", kind: "strength" });
+    list.append(nb);
+    view.append(card);
+  }
+}
+
+function editMovement(m) {
+  const isNew = !m.id;
+  openSheet(isNew ? "New move" : m.name, body => {
+    const st = { keys: new Set(m.option_keys), sec: new Set(m.secondary_groups), hidden: !!m.hidden };
+    const names = {};
+    for (const x of isNew ? [] : exercisesOf(m.id)) names[x.mode] = x.display_name;
+    const draw = () => {
+      body.innerHTML = "";
+      if (isNew) {
+        body.append(h(`<label>Name</label>`));
+        const n = h(`<input value="${esc(m.name)}">`); n.oninput = () => (m.name = n.value); body.append(n);
+        body.append(h(`<label>Type</label>`));
+        const kc = h(`<div class="chips"></div>`);
+        for (const k of ["strength", "timed", "cardio"]) { const b = h(`<button class="chip ${m.kind === k ? "on" : ""}">${k}</button>`); b.onclick = () => { m.kind = k; draw(); }; kc.append(b); }
+        body.append(kc);
+      }
+      body.append(h(`<label>Description</label>`));
+      const d = h(`<textarea rows="3">${esc(m.description)}</textarea>`); d.oninput = () => (m.description = d.value); body.append(d);
+      body.append(h(`<label>Versions and the names shown in workouts (leave blank for none)</label>`));
+      for (const mode of META.modes) {
+        const r = h(`<div class="row" style="margin:3px 0"><span class="small mute" style="width:90px">${mode}</span><input class="grow" value="${esc(names[mode] || "")}"></div>`);
+        r.querySelector("input").oninput = ev => (names[mode] = ev.target.value);
+        body.append(r);
+      }
+      body.append(h(`<label>Options offered when logging</label>`));
+      const oc = h(`<div class="chips"></div>`);
+      for (const [k, v] of Object.entries(META.vocab).sort()) {
+        const b = h(`<button class="chip ${st.keys.has(k) ? "on" : ""}">${esc(v.label)}</button>`);
+        b.onclick = () => { st.keys.has(k) ? st.keys.delete(k) : st.keys.add(k); draw(); };
+        oc.append(b);
+      }
+      body.append(oc);
+      body.append(h(`<label>Also works</label>`));
+      const sc = h(`<div class="chips"></div>`);
+      for (const g of META.groups.filter(g => g.id !== m.muscle_group_id)) {
+        const b = h(`<button class="chip ${st.sec.has(g.name) ? "on" : ""}">${esc(g.name)}</button>`);
+        b.onclick = () => { st.sec.has(g.name) ? st.sec.delete(g.name) : st.sec.add(g.name); draw(); };
+        sc.append(b);
+      }
+      body.append(sc);
+      if (!isNew) {
+        const hb = h(`<div class="chips"><button class="chip ${st.hidden ? "on" : ""}">Hide from the Add move list</button></div>`);
+        hb.querySelector("button").onclick = () => { st.hidden = !st.hidden; draw(); };
+        body.append(hb);
+      }
+      const save = h(`<button class="big" style="margin-top:14px">Save</button>`);
+      save.onclick = async () => {
+        if (isNew && !m.name.trim()) return toast("Give the move a name");
+        const exercises = Object.fromEntries(Object.entries(names).filter(([, v]) => v && v.trim()));
+        if (isNew && !Object.keys(exercises).length) return toast("Name at least one version");
+        await api("POST", "/api/movement", { id: m.id, name: m.name, muscle_group: META.groups.find(g => g.id === m.muscle_group_id).name, kind: m.kind,
+          option_keys: [...st.keys], secondary_groups: [...st.sec], description: m.description, hidden: st.hidden, exercises });
+        await refreshMeta(); closeSheet(); showSettings(); toast("Saved");
+      };
+      body.append(save);
+    };
+    draw();
+  });
+}
+
+route();
