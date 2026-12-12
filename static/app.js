@@ -94,7 +94,7 @@ async function refreshMeta() { META = await get("/api/meta"); }
 async function showToday() {
   $("#title").textContent = "Today";
   const ws = await get("/api/workouts?limit=8");
-  const mine = ws.find(w => w.date === today() && w.source === "app");
+  const mine = ws.find(w => w.date === today());   // imported or logged here
   if (mine) return showWorkout(mine.id, true);
   view.innerHTML = "";
   const start = h(`<div class="card"><p style="margin-top:0">No workout logged today.</p><button class="big">Start workout</button></div>`);
