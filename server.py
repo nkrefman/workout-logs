@@ -138,6 +138,13 @@ def last_time(q):
     return {"same": same[0] if same else None, "any": any_[0] if any_ else None}
 
 
+def move_history(q):
+    """Every logged entry of a movement, newest first (the page filters to one setup or shows all)."""
+    mid = int(q["movement_id"])
+    limit = int(q.get("limit", 400))
+    return entry_rows("x.movement_id = ? ORDER BY w.date DESC, e.id DESC LIMIT ?", (mid, limit))
+
+
 def combos(q):
     """Equipment + options combinations used for a movement, most recent first."""
     out = rows("""SELECT e.exercise_id, x.display_name, x.mode, e.implement, e.brand, e.model, e.options,
@@ -341,7 +348,8 @@ class Handler(BaseHTTPRequestHandler):
         if p.startswith("/api/"):
             routes = {"/api/meta": meta, "/api/workouts": lambda: workouts(q.get("before"), int(q.get("limit", 30))),
                       "/api/last": lambda: last_time(q), "/api/history": lambda: history(q),
-                      "/api/combos": lambda: combos(q), "/api/settings": load_settings}
+                      "/api/combos": lambda: combos(q), "/api/settings": load_settings,
+                      "/api/move-history": lambda: move_history(q)}
             if p.startswith("/api/workout/"):
                 return self.api(lambda: workout(int(p.rsplit("/", 1)[1])))
             if p in routes:

@@ -138,7 +138,7 @@ async function showWorkout(id, isToday) {
 
 function moveCard(e, w) {
   const kind = kindOf(e);
-  const card = h(`<div class="card move"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="soft">+ Set</button></div>
+  const card = h(`<div class="card move"><div class="row"><h3 class="grow"><a href="javascript:void 0" class="hist">${esc(e.display_name)} <span class="mute small">history ›</span></a></h3><button class="soft">+ Set</button></div>
     <div>${moveTags(e)}</div><div class="sets"></div><div class="last"></div></div>`);
   const sets = card.querySelector(".sets");
   e.sets.forEach((s, i) => {
@@ -147,6 +147,7 @@ function moveCard(e, w) {
     sets.append(row);
   });
   card.querySelector("button").onclick = () => setSheet(e, w);
+  card.querySelector(".hist").onclick = () => moveHistory(e, w);
   const q = new URLSearchParams({ exercise_id: e.exercise_id, implement: e.implement, brand: e.brand, model: e.model, options: JSON.stringify(e.options), before_workout: w.id });
   get(`/api/last?${q}`).then(r => {
     e.lastTime = r;
@@ -161,6 +162,52 @@ function moveCard(e, w) {
     card.append(rm);
   }
   return card;
+}
+
+// ------------------------------------------------------------ one move's history
+const sameSetup = (a, b) => a.exercise_id === b.exercise_id && a.implement === b.implement && a.brand === b.brand
+  && a.model === b.model && JSON.stringify(a.options) === JSON.stringify(b.options);
+
+function bestOf(entries, kind) {
+  let best = null;
+  for (const e of entries) for (const s of e.sets) {
+    if (s.warmup) continue;
+    const score = kind === "cardio" ? (s.distance_mi || 0) : kind === "timed" ? (s.duration_s || 0) : (s.weight_lb || 0) * (1 + (s.reps || 0) / 30);
+    if (score && (!best || score > best.score)) best = { score, s, e };
+  }
+  return best;
+}
+
+async function moveHistory(cur, w) {
+  const mid = cur.movement_id;
+  const all = await get(`/api/move-history?movement_id=${mid}`);
+  let scope = "setup";
+  openSheet(`${cur.display_name} history`, body => {
+    const draw = () => {
+      body.innerHTML = "";
+      body.append(h(`<div class="desc">${esc(cur.display_name)} ${moveTags(cur)}</div>`));
+      const sc = h(`<div class="chips"><button class="chip sm" data-s="setup">This setup</button><button class="chip sm" data-s="all">All setups of ${esc(movement(mid).name)}</button></div>`);
+      sc.querySelectorAll("[data-s]").forEach(b => { b.classList.toggle("on", b.dataset.s === scope); b.onclick = () => { scope = b.dataset.s; draw(); }; });
+      body.append(sc);
+      const list = scope === "setup" ? all.filter(e => sameSetup(e, cur)) : all;
+      const kind = kindOf(cur);
+      const best = bestOf(list, kind);
+      const first = list[list.length - 1];
+      body.append(h(`<div class="card small"><div>${list.length} times${first ? ` since ${esc(nice(first.date))}` : ""}</div>
+        ${best ? `<div>Best: <b>${setText(best.s, kind)}</b> on ${esc(nice(best.e.date))}${scope === "all" ? ` (${esc(setupText(best.e) || "—")})` : ""}</div>` : ""}
+        <div style="margin-top:6px"><a href="#/charts/${mid}">Open the ${esc(movement(mid).name)} chart ›</a></div></div>`));
+      for (const e of list) {
+        const here = e.workout_id === w.id;
+        const row = h(`<a class="card" href="#/workout/${e.workout_id}" style="display:block;color:inherit;text-decoration:none;${here ? "border-color:var(--acc)" : ""}">
+          <div class="row"><b class="grow">${esc(nice(e.date))}${here ? ' <span class="tag">this workout</span>' : ""}</b><span class="mute small">${e.sets.length} sets</span></div>
+          ${scope === "all" ? `<div class="mute small">${esc(e.display_name)} · ${esc(setupText(e) || "—")}</div>` : ""}
+          <div class="small">${e.sets.map(s => (s.warmup ? "(w) " : "") + setText(s, kindOf(e)).replace(/<[^>]+>/g, "")).join(",  ") || "—"}</div></a>`);
+        body.append(row);
+      }
+      if (all.length >= 400) body.append(h(`<p class="mute small">Showing the newest 400.</p>`));
+    };
+    draw();
+  });
 }
 
 // ------------------------------------------------------------ set entry
