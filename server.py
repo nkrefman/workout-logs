@@ -30,6 +30,28 @@ SET_FIELDS = ["weight_lb", "reps", "entered_unit", "entered_weight", "duration_s
 KG = 2.2046226218
 
 
+SETTINGS_PATH = os.path.join(os.path.dirname(db.DB_PATH), "settings.json")
+DEFAULT_SETTINGS = {"chart_gap_days": 92}   # dots further apart than this are not joined on charts
+
+
+def load_settings():
+    try:
+        with open(SETTINGS_PATH) as f:
+            return {**DEFAULT_SETTINGS, **json.load(f)}
+    except (FileNotFoundError, json.JSONDecodeError):
+        return dict(DEFAULT_SETTINGS)
+
+
+def save_settings(changes):
+    s = load_settings()
+    s.update({k: v for k, v in changes.items() if k in DEFAULT_SETTINGS})
+    tmp = SETTINGS_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(s, f, indent=2)
+    os.replace(tmp, SETTINGS_PATH)
+    return s
+
+
 def rows(sql, args=()):
     return [dict(r) for r in CON.execute(sql, args)]
 
@@ -248,6 +270,8 @@ def post(path, body):
 
 
 def put(path, body):
+    if path == "/api/settings":
+        return save_settings(body)
     kind, _, ident = path[len("/api/"):].partition("/")
     ident = int(ident)
     if kind == "set":
@@ -317,7 +341,7 @@ class Handler(BaseHTTPRequestHandler):
         if p.startswith("/api/"):
             routes = {"/api/meta": meta, "/api/workouts": lambda: workouts(q.get("before"), int(q.get("limit", 30))),
                       "/api/last": lambda: last_time(q), "/api/history": lambda: history(q),
-                      "/api/combos": lambda: combos(q)}
+                      "/api/combos": lambda: combos(q), "/api/settings": load_settings}
             if p.startswith("/api/workout/"):
                 return self.api(lambda: workout(int(p.rsplit("/", 1)[1])))
             if p in routes:
@@ -349,9 +373,17 @@ def meshnet_ip():
             return p[1]
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError, TimeoutError)):
+            return   # the phone dropped the connection (sleep, network change); nothing to report
+        super().handle_error(request, client_address)
+
+
 def serve(ip):
-    ThreadingHTTPServer.daemon_threads = True
-    ThreadingHTTPServer((ip, PORT), Handler).serve_forever()
+    Server((ip, PORT), Handler).serve_forever()
 
 
 def main():

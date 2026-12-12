@@ -376,7 +376,7 @@ const METRICS = {
   timed: [["duration_s", "Seconds"]],
 };
 const chartState = { group: null, movement: null, metric: null, range: "all", shown: new Map(),
-  gap: Number(localStorage.getItem("chartGapDays")) || 92 };   // days between points before the line breaks
+  gap: null };   // days between points before the line breaks; loaded from data/settings.json
 const GAPS = [[31, "1 month"], [92, "3 months"], [183, "6 months"], [365, "1 year"], [100000, "Always"]];
 const DEFAULT_LINES = 4;   // the most-logged setups are shown; the rest start hidden
 
@@ -384,6 +384,7 @@ async function showCharts(mid) {
   $("#title").textContent = "Charts";
   view.innerHTML = "";
   if (mid) { chartState.movement = +mid; chartState.group = movement(+mid).muscle_group_id; }
+  if (chartState.gap == null) chartState.gap = (await get("/api/settings")).chart_gap_days;
   view.append(h(`<div class="sec-label">Muscle group</div>`));
   const gchips = h(`<div class="chips"></div>`);
   for (const g of META.groups) {
@@ -424,7 +425,7 @@ async function showCharts(mid) {
   const gc = h(`<div class="chips"></div>`);
   for (const [d, label] of GAPS) {
     const b = h(`<button class="chip sm ${chartState.gap === d ? "on" : ""}">${label}</button>`);
-    b.onclick = () => { chartState.gap = d; localStorage.setItem("chartGapDays", d); showCharts(chartState.movement); };
+    b.onclick = async () => { chartState.gap = d; await api("PUT", "/api/settings", { chart_gap_days: d }); showCharts(chartState.movement); };
     gc.append(b);
   }
   card.append(h(`<div class="sec-label">Measure</div>`), mc, h(`<div class="sec-label">Time range</div>`), rc,
