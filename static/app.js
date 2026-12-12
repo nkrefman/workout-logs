@@ -23,6 +23,7 @@ function nice(date) {
 function toast(msg) { const t = h(`<div class="toast">${esc(msg)}</div>`); document.body.append(t); setTimeout(() => t.remove(), 1800); }
 function equip(e) { return e.implement || [e.brand, e.model].filter(Boolean).join(" ") || ""; }
 function optTags(o) { return Object.entries(o || {}).map(([k, v]) => `<span class="tag">${esc(v === "yes" ? (META.vocab[k]?.label || k) : v)}</span>`).join(""); }
+function setupText(e) { return [equip(e), ...Object.entries(e.options || {}).map(([k, v]) => v === "yes" ? (META.vocab[k]?.label || k) : v)].filter(Boolean).join(" · "); }
 function moveTags(e) { const q = equip(e); return (q ? `<span class="tag">${esc(q)}</span>` : "") + optTags(e.options); }
 function movement(id) { return META.movements.find(m => m.id === id); }
 function exercisesOf(mid) { return META.exercises.filter(x => x.movement_id === mid); }
@@ -381,6 +382,7 @@ async function showCharts(mid) {
   $("#title").textContent = "Charts";
   view.innerHTML = "";
   if (mid) { chartState.movement = +mid; chartState.group = movement(+mid).muscle_group_id; }
+  view.append(h(`<div class="sec-label">Muscle group</div>`));
   const gchips = h(`<div class="chips"></div>`);
   for (const g of META.groups) {
     const b = h(`<button class="chip ${chartState.group === g.id ? "on" : ""}">${esc(g.name)}</button>`);
@@ -390,6 +392,7 @@ async function showCharts(mid) {
   view.append(gchips);
   if (!chartState.group) { view.append(h(`<p class="mute">Pick a muscle group.</p>`)); return; }
   const ms = META.movements.filter(m => m.muscle_group_id === chartState.group && m.times).sort((a, b) => b.times - a.times);
+  view.append(h(`<div class="sec-label">Move</div>`));
   const mchips = h(`<div class="chips"></div>`);
   for (const m of ms) {
     const b = h(`<button class="chip ${chartState.movement === m.id ? "on" : ""}">${esc(m.name)}</button>`);
@@ -398,6 +401,7 @@ async function showCharts(mid) {
   }
   view.append(mchips);
   if (!chartState.movement) return;
+  view.append(h(`<hr class="divider">`));
   const data = await get(`/api/history?movement_id=${chartState.movement}`);
   const kind = data.movement.kind;
   const metrics = METRICS[kind];
@@ -405,17 +409,17 @@ async function showCharts(mid) {
   const card = h(`<div class="card"></div>`);
   const mc = h(`<div class="chips"></div>`);
   for (const [k, label] of metrics) {
-    const b = h(`<button class="chip ${chartState.metric === k ? "on" : ""}">${esc(label)}</button>`);
+    const b = h(`<button class="chip sm ${chartState.metric === k ? "on" : ""}">${esc(label)}</button>`);
     b.onclick = () => { chartState.metric = k; showCharts(chartState.movement); };
     mc.append(b);
   }
   const rc = h(`<div class="chips"></div>`);
   for (const [k, label] of [["3m", "3 months"], ["1y", "1 year"], ["3y", "3 years"], ["all", "All"]]) {
-    const b = h(`<button class="chip ${chartState.range === k ? "on" : ""}">${label}</button>`);
+    const b = h(`<button class="chip sm ${chartState.range === k ? "on" : ""}">${label}</button>`);
     b.onclick = () => { chartState.range = k; showCharts(chartState.movement); };
     rc.append(b);
   }
-  card.append(mc, rc);
+  card.append(h(`<div class="sec-label">Measure</div>`), mc, h(`<div class="sec-label">Time range</div>`), rc);
   const cutoff = { "3m": 91, "1y": 365, "3y": 1096 }[chartState.range];
   const since = cutoff ? new Date(Date.now() - cutoff * 864e5).toISOString().slice(0, 10) : "0000";
   const series = data.series.map((s, i) => ({ ...s, color: COLORS[i % COLORS.length], key: JSON.stringify([s.display_name, equip(s), s.options]),
@@ -427,7 +431,7 @@ async function showCharts(mid) {
   const leg = h(`<div class="legend"></div>`);
   series.forEach((s, i) => {
     const best = Math.max(...s.pts.map(p => p[chartState.metric]));
-    const b = h(`<button class="${visible(s, i) ? "" : "off"}"><span class="sw" style="background:${s.color}"></span><span class="grow">${esc(s.display_name)} ${moveTags(s)}</span><span class="mute small">${s.pts.length} days · best ${num(best)}</span></button>`);
+    const b = h(`<button class="${visible(s, i) ? "" : "off"}"><span class="sw" style="background:${s.color}"></span><span class="grow">${esc(s.display_name)}<br><span class="mute small">${esc(setupText(s) || "—")}</span></span><span class="mute small" style="text-align:right">${s.pts.length} days<br>best ${num(best)}</span></button>`);
     b.onclick = () => { chartState.shown.set(s.key, !visible(s, i)); showCharts(chartState.movement); };
     leg.append(b);
   });
