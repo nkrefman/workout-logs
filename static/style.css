@@ -121,3 +121,5 @@ button.trash{padding:10px 14px;display:inline-flex}
 .pick button.waslast{box-shadow:inset 3px 0 0 var(--acc)}
 .gbtn.isdue{box-shadow:inset 0 0 0 2px var(--acc)}.gbtn.isdue.late{box-shadow:inset 0 0 0 2px var(--bad)}
 .mcount{text-align:right;line-height:1.35}.mcount .few{color:var(--warn)}.mcount .none{color:var(--bad);opacity:.85}
+.move .row{gap:10px}
+.iconbtn{width:38px;height:38px;padding:0;flex:0 0 auto;border-radius:50%;background:var(--chip);color:var(--mute);display:inline-flex;align-items:center;justify-content:center}

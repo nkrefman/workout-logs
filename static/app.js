@@ -245,9 +245,11 @@ async function showWorkout(id, isToday) {
   view.append(del);
 }
 
+// clock with a turn-back arrow: "history"
+const HIST_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/><path d="M12 7.5V12l3 2"/></svg>`;
 function moveCard(e, w) {
   const kind = kindOf(e);
-  const card = h(`<div class="card move"><div class="row"><h3 class="grow"><a href="javascript:void 0" class="hist">${esc(e.display_name)} <span class="mute small">history ›</span></a></h3><button class="soft">+ Set</button></div>
+  const card = h(`<div class="card move"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="iconbtn hist" aria-label="${esc(e.display_name)} history" title="History">${HIST_ICON}</button><button class="soft addset">+ Set</button></div>
     <div>${groupBadge(e)}${e.badges?.length ? ` <span class="bdgs">${badgeHtml(e.badges)}</span>` : ""}</div><div>${moveTags(e)}</div><div class="sets"></div><div class="last"></div></div>`);
   e._card = card;
   const sets = card.querySelector(".sets");
@@ -256,7 +258,7 @@ function moveCard(e, w) {
     row.onclick = () => setSheet(e, w, s);
     sets.append(row);
   });
-  card.querySelector("button").onclick = () => setSheet(e, w);
+  card.querySelector(".addset").onclick = () => setSheet(e, w);
   card.querySelector(".hist").onclick = () => moveHistory(e, w);
   const q = new URLSearchParams({ exercise_id: e.exercise_id, implement: e.implement, brand: e.brand, model: e.model, options: JSON.stringify(e.options), before_workout: w.id });
   get(`/api/last?${q}`).then(r => {
