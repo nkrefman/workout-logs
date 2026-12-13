@@ -582,7 +582,7 @@ async function showHistory() {
 const COLORS = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d", "#475569", "#ea580c"];
 const METRICS = {
   strength: [["est_1rm", "Est. 1-rep max (lb)"], ["top_weight", "Heaviest set (lb)"], ["volume", "Volume (lb × reps)"], ["reps", "Total reps"]],
-  cardio: [["distance_mi", "Distance (mi)"], ["mph", "Speed (mph)"], ["resistance", "Resistance level"], ["calories", "Calories"], ["duration_min", "Minutes"]],
+  cardio: [["duration_min", "Minutes"], ["resistance", "Resistance level"], ["distance_mi", "Distance (mi)"], ["mph", "Speed (mph)"], ["calories", "Calories"]],
   timed: [["duration_s", "Seconds"]],
 };
 const chartState = { group: null, movement: null, metric: null, range: "all", shown: new Map(),
@@ -644,7 +644,7 @@ async function showCharts(mid) {
   const since = cutoff ? new Date(Date.now() - cutoff * 864e5).toISOString().slice(0, 10) : "0000";
   const series = data.series.map((s, i) => ({ ...s, color: COLORS[i % COLORS.length], key: JSON.stringify([s.display_name, equip(s), s.options]),
     pts: s.points.filter(p => p.date >= since && p[chartState.metric] != null) })).filter(s => s.pts.length);
-  if (!series.length) { card.append(h(`<p class="mute">Nothing in this range.</p>`)); view.append(card); return; }
+  if (!series.length) { card.append(h(`<p class="mute">Nothing recorded for this measure in this range.</p>`)); view.append(card); return; }
   const readout = h(`<div class="small" style="min-height:20px;margin-top:6px">Tap the chart to read a point.</div>`);
   const visible = (s, i) => chartState.shown.has(s.key) ? chartState.shown.get(s.key) : i < DEFAULT_LINES;
   card.append(drawChart(series.filter(visible), readout), readout);
@@ -656,6 +656,12 @@ async function showCharts(mid) {
     leg.append(b);
   });
   card.append(leg);
+  // setups logged in this range but with nothing for this measure (e.g. old Precor sessions never recorded distance)
+  const missing = data.series.filter(s => s.points.some(p => p.date >= since) && !s.points.some(p => p.date >= since && p[chartState.metric] != null));
+  if (missing.length) {
+    const label = metrics.find(([k]) => k === chartState.metric)[1].replace(/ \(.*\)$/, "").toLowerCase();
+    card.append(h(`<p class="mute small" style="margin:8px 0 0">No ${esc(label)} recorded for: ${missing.map(s => esc([s.display_name, setupText(s)].filter(Boolean).join(" · "))).join("; ")}.</p>`));
+  }
   view.append(card);
   view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged are shown; tap any setup in the list to show or hide it. Warm-up sets are left out. Dots further apart than "Connect dots within" aren't joined.</p>`));
 }
