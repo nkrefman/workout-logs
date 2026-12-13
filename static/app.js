@@ -604,7 +604,7 @@ async function showCharts(mid) {
   const gchips = h(`<div class="chips"></div>`);
   for (const g of META.groups) {
     const b = h(`<button class="chip ${chartState.group === g.id ? "on" : ""}">${esc(g.name)}</button>`);
-    b.onclick = () => { chartState.group = g.id; chartState.movement = null; showCharts(); };
+    b.onclick = () => { location.hash = `#/charts/g${g.id}`; };   // picking a body part opens its "All moves" chart
     gchips.append(b);
   }
   pick.append(gchips);
