@@ -913,6 +913,18 @@ function niceStep(raw) { const p = Math.pow(10, Math.floor(Math.log10(raw || 1))
 async function showSettings() {
   $("#title").textContent = "Settings";
   view.innerHTML = "";
+  // appearance: saved on this device only, so the phone and the Mac can differ
+  view.append(h(`<h2>Appearance</h2>`));
+  const cur = localStorage.getItem("theme") || "auto";
+  const ap = h(`<div class="card"><div class="seg">${[["auto", "Match device"], ["light", "Light"], ["dark", "Dark"]].map(([k, l]) =>
+    `<button class="chip ${k === cur ? "on" : ""}" data-t="${k}">${l}</button>`).join("")}</div><p class="small mute" style="margin:8px 0 0">Saved on this device only.</p></div>`);
+  ap.querySelectorAll("[data-t]").forEach(b => b.onclick = () => {
+    const t = b.dataset.t;
+    if (t === "auto") { localStorage.removeItem("theme"); delete document.documentElement.dataset.theme; }
+    else { localStorage.setItem("theme", t); document.documentElement.dataset.theme = t; }
+    ap.querySelectorAll("[data-t]").forEach(x => x.classList.toggle("on", x === b));
+  });
+  view.append(ap);
   // goals: how often each body part should be the main focus of a workout
   view.append(h(`<h2>Goals</h2>`), h(`<p class="desc">How often each body part should be worked (as a move's main muscle group). Anything at or past its goal shows under Due on Today. Goals start from how often you've trained each part lately.</p>`));
   const [dueNow, settings] = await Promise.all([get("/api/due"), get("/api/settings")]);

@@ -1,6 +1,9 @@
 /* accent: orange on graphite (dark), deep orange on warm grey (light); --on-acc is text on a filled accent */
 :root{--bg:#f4f4f0;--card:#fff;--ink:#1a1c17;--mute:#6b6f66;--line:#e2e3dc;--acc:#c2410c;--acc2:#fdeee3;--on-acc:#fff;--warn:#b45309;--bad:#dc2626;--chip:#ececE6}
-@media (prefers-color-scheme:dark){:root{--bg:#111212;--card:#1b1c1d;--ink:#f0f1ec;--mute:#9b9e96;--line:#2c2e2f;--acc:#ff8a24;--acc2:#3a2410;--on-acc:#1a0e02;--chip:#262829}}
+/* theme: follows the device unless Settings picks Light or Dark (html[data-theme]) */
+:root{color-scheme:light dark}:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111212;--card:#1b1c1d;--ink:#f0f1ec;--mute:#9b9e96;--line:#2c2e2f;--acc:#ff8a24;--acc2:#3a2410;--on-acc:#1a0e02;--chip:#262829}}
+:root[data-theme=dark]{--bg:#111212;--card:#1b1c1d;--ink:#f0f1ec;--mute:#9b9e96;--line:#2c2e2f;--acc:#ff8a24;--acc2:#3a2410;--on-acc:#1a0e02;--chip:#262829}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-text-size-adjust:100%}
 body{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
@@ -110,7 +113,7 @@ button.trash{padding:10px 14px;display:inline-flex}
 .bdgs{display:inline}.card > .bdgs{display:block;margin-top:6px}
 .bdg{display:inline-block;font-size:12px;font-weight:600;line-height:1.5;padding:0 7px;margin:2px 4px 0 0;border-radius:999px;cursor:pointer;
   background:color-mix(in srgb,#e9b949 20%,transparent);color:#9a6b00;white-space:nowrap}
-@media (prefers-color-scheme:dark){.bdg{color:#f2cf6b}}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .bdg{color:#f2cf6b}}:root[data-theme=dark] .bdg{color:#f2cf6b}
 /* due */
 .duerow{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;color:var(--ink);border:0;border-top:1px solid var(--line);padding:9px 0;border-radius:0;font:inherit}
 .duelist .duerow:first-child{border-top:0}
@@ -124,3 +127,5 @@ button.trash{padding:10px 14px;display:inline-flex}
 .mcount{text-align:right;line-height:1.35}.mcount .few{color:var(--warn)}.mcount .none{color:var(--bad);opacity:.85}
 .move .row{gap:8px}
 .iconbtn{width:38px;height:38px;padding:0;flex:0 0 auto;border-radius:50%;background:var(--chip);color:var(--mute);display:inline-flex;align-items:center;justify-content:center}
+
+.seg{display:flex;gap:6px}.seg .chip{flex:1;text-align:center}
