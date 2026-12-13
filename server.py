@@ -213,6 +213,37 @@ def history(q):
     return {"movement": one("SELECT * FROM movement WHERE id = ?", (mid,)), "series": out}
 
 
+def group_history(q):
+    """One line for a whole muscle group (main group of each move): per-day totals across all its moves."""
+    gid = int(q["group_id"])
+    g = one("SELECT * FROM muscle_group WHERE id = ?", (gid,))
+    es = entry_rows("m.muscle_group_id = ? ORDER BY w.date, e.id", (gid,))
+    days = {}
+    for e in es:
+        d = days.setdefault(e["date"], {"date": e["date"], "workout_id": e["workout_id"], "moves": set(),
+                                         "volume": 0, "reps": 0, "sets": 0, "secs": 0, "dist": 0, "cal": 0})
+        d["moves"].add(e["movement"])
+        for st in e["sets"]:
+            if st["warmup"]:
+                continue
+            d["sets"] += 1
+            d["reps"] += st["reps"] or 0
+            d["volume"] += (st["weight_lb"] or 0) * (st["reps"] or 0)
+            d["secs"] += st["duration_s"] or 0
+            d["dist"] += st["distance_mi"] or 0
+            d["cal"] += st["calories"] or 0
+    pts = []
+    for d in days.values():
+        pts.append({"date": d["date"], "workout_id": d["workout_id"], "moves": len(d["moves"]), "sets": d["sets"] or None,
+                    "volume": round(d["volume"]) or None, "reps": d["reps"] or None,
+                    "duration_min": round(d["secs"] / 60, 1) or None, "distance_mi": round(d["dist"], 2) or None,
+                    "calories": round(d["cal"]) or None})
+    kind = "group_cardio" if g["name"] == "Cardio" else "group"
+    series = [{"display_name": f"All {g['name']} moves", "mode": "", "implement": "", "brand": "", "model": "",
+               "options": {}, "kind": kind, "points": pts}] if pts else []
+    return {"movement": {"id": None, "name": g["name"], "kind": kind, "muscle_group_id": gid}, "series": series}
+
+
 # ---------------------------------------------------------------- writes
 def clean_set(body):
     s = {k: body.get(k) for k in SET_FIELDS if k in body}
@@ -369,7 +400,7 @@ class Handler(BaseHTTPRequestHandler):
         p = u.path
         if p.startswith("/api/"):
             routes = {"/api/meta": meta, "/api/workouts": lambda: workouts(q.get("before"), int(q.get("limit", 30))),
-                      "/api/last": lambda: last_time(q), "/api/history": lambda: history(q),
+                      "/api/last": lambda: last_time(q), "/api/history": lambda: history(q), "/api/group-history": lambda: group_history(q),
                       "/api/combos": lambda: combos(q), "/api/settings": load_settings,
                       "/api/move-history": lambda: move_history(q)}
             if p.startswith("/api/workout/"):

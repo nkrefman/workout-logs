@@ -98,3 +98,4 @@ button.trash{padding:10px 14px;display:inline-flex}
 .set.todo{opacity:.6;border:1px dashed var(--line)}
 .set.editing{background:var(--acc2);opacity:1}
 .tiles.two{grid-template-columns:1fr 1fr;margin-top:6px}
+.wtitle{font-size:18px;font-weight:700;color:var(--ink);margin-bottom:2px}

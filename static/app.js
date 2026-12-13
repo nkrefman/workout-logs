@@ -117,8 +117,8 @@ async function showToday() {
 function workoutList(ws) {
   const box = h(`<div class="list"></div>`);
   for (const w of ws) {
-    box.append(h(`<a class="card" href="#/workout/${w.id}"><div class="row"><b class="grow">${esc(nice(w.date))}</b><span class="mute small">${w.moves} moves · ${w.sets} sets</span></div>
-      <div class="small mute">${esc(w.title || "No moves yet")}</div>${w.notes ? `<div class="small mute note">${esc(w.notes)}</div>` : ""}<div class="small">${esc(w.names.slice(0, 6).join(", "))}${w.names.length > 6 ? "…" : ""}</div></a>`));
+    box.append(h(`<a class="card" href="#/workout/${w.id}"><div class="wtitle">${esc(w.title || "No moves yet")}</div>
+      <div class="row small mute"><span class="grow">${esc(nice(w.date))}</span><span>${w.moves} moves · ${w.sets} sets</span></div>${w.notes ? `<div class="small mute note">${esc(w.notes)}</div>` : ""}<div class="small">${esc(w.names.slice(0, 6).join(", "))}${w.names.length > 6 ? "…" : ""}</div></a>`));
   }
   return box;
 }
@@ -584,6 +584,8 @@ const METRICS = {
   strength: [["est_1rm", "Est. 1-rep max (lb)"], ["top_weight", "Heaviest set (lb)"], ["volume", "Volume (lb × reps)"], ["reps", "Total reps"]],
   cardio: [["duration_min", "Minutes"], ["resistance", "Resistance level"], ["distance_mi", "Distance (mi)"], ["mph", "Speed (mph)"], ["calories", "Calories"]],
   timed: [["duration_s", "Seconds"]],
+  group: [["volume", "Volume (lb × reps)"], ["reps", "Total reps"], ["sets", "Sets"]],
+  group_cardio: [["duration_min", "Minutes"], ["distance_mi", "Distance (mi)"], ["calories", "Calories"], ["sets", "Sessions"]],
 };
 const chartState = { group: null, movement: null, metric: null, range: null, shown: new Map(), editing: null,
   gap: null };   // days between points before the line breaks; loaded from data/settings.json
@@ -593,7 +595,9 @@ const DEFAULT_LINES = 4;   // the most-logged setups are shown; the rest start h
 async function showCharts(mid) {
   $("#title").textContent = "Charts";
   view.innerHTML = "";
-  if (mid) { chartState.movement = +mid; chartState.group = movement(+mid).muscle_group_id; }
+  // a move id, or "g<group id>" for the whole muscle group as one line
+  if (mid && String(mid).startsWith("g")) { chartState.movement = String(mid); chartState.group = +String(mid).slice(1); }
+  else if (mid) { chartState.movement = +mid; chartState.group = movement(+mid).muscle_group_id; }
   if (chartState.gap == null) { const st = await get("/api/settings"); chartState.gap = st.chart_gap_days; chartState.range = st.chart_range; }
   const pick = h(`<div></div>`);   // group and move pickers: below the chart once a move is chosen
   pick.append(h(`<div class="sec-label">Muscle group</div>`));
@@ -608,6 +612,10 @@ async function showCharts(mid) {
   const ms = META.movements.filter(m => m.muscle_group_id === chartState.group && m.times).sort((a, b) => b.times - a.times);
   pick.append(h(`<div class="sec-label">Move</div>`));
   const mchips = h(`<div class="chips"></div>`);
+  const gkey = `g${chartState.group}`;
+  const allB = h(`<button class="chip ${chartState.movement === gkey ? "on" : ""}">All moves</button>`);
+  allB.onclick = () => { location.hash = `#/charts/${gkey}`; };
+  mchips.append(allB);
   for (const m of ms) {
     const b = h(`<button class="chip ${chartState.movement === m.id ? "on" : ""}">${esc(m.name)}</button>`);
     b.onclick = () => { location.hash = `#/charts/${m.id}`; };
@@ -616,9 +624,10 @@ async function showCharts(mid) {
   pick.append(mchips);
   if (!chartState.movement) { view.append(pick); return; }
   // page title: the chosen move, with its muscle group beside it
-  $("#title").textContent = movement(chartState.movement).name;
+  const isGroup = typeof chartState.movement === "string";
+  $("#title").textContent = isGroup ? "All moves" : movement(chartState.movement).name;
   $("#sub").textContent = META.groups.find(g => g.id === chartState.group)?.name || "";
-  const data = await get(`/api/history?movement_id=${chartState.movement}`);
+  const data = await get(isGroup ? `/api/group-history?group_id=${chartState.group}` : `/api/history?movement_id=${chartState.movement}`);
   const kind = data.movement.kind;
   const metrics = METRICS[kind];
   if (!metrics.some(([k]) => k === chartState.metric)) chartState.metric = metrics[0][0];
@@ -713,7 +722,7 @@ async function showCharts(mid) {
     const leg = h(`<div class="legend"></div>`);
     series.forEach((s, i) => {
       const best = Math.max(...s.pts.map(p => p[chartState.metric]));
-      const b = h(`<button class="${visible(s, i) ? "" : "off"}"><span class="sw" style="background:${s.color}"></span><span class="grow">${esc(s.display_name)}<br><span class="mute small">${esc(setupText(s) || "—")}</span></span><span class="mute small" style="text-align:right">${s.pts.length} days<br>best ${num(best)}</span></button>`);
+      const b = h(`<button class="${visible(s, i) ? "" : "off"}"><span class="sw" style="background:${s.color}"></span><span class="grow">${esc(s.display_name)}<br><span class="mute small">${esc(String(s.kind).startsWith("group") ? "every move with this as its main group" : setupText(s) || "—")}</span></span><span class="mute small" style="text-align:right">${s.pts.length} days<br>best ${num(best)}</span></button>`);
       b.onclick = () => { chartState.shown.set(s.key, !visible(s, i)); renderBody(); };
       leg.append(b);
     });
