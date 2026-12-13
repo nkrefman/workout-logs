@@ -1,5 +1,6 @@
-:root{--bg:#f4f5f7;--card:#fff;--ink:#1b1d22;--mute:#6b7280;--line:#e3e5ea;--acc:#2563eb;--acc2:#e8efff;--warn:#b45309;--bad:#dc2626;--chip:#eef0f4}
-@media (prefers-color-scheme:dark){:root{--bg:#16181d;--card:#20232a;--ink:#eceef2;--mute:#9aa1ad;--line:#30343c;--acc:#5b8cff;--acc2:#24324f;--chip:#2b2f37}}
+/* accent: lime on graphite (dark), deep lime on warm grey (light); --on-acc is text on a filled accent */
+:root{--bg:#f4f4f0;--card:#fff;--ink:#1a1c17;--mute:#6b6f66;--line:#e2e3dc;--acc:#4f7d0e;--acc2:#ecf4d8;--on-acc:#fff;--warn:#b45309;--bad:#dc2626;--chip:#ececE6}
+@media (prefers-color-scheme:dark){:root{--bg:#111212;--card:#1b1c1d;--ink:#f0f1ec;--mute:#9b9e96;--line:#2c2e2f;--acc:#c5f04a;--acc2:#283112;--on-acc:#14170b;--chip:#262829}}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-text-size-adjust:100%}
 body{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
@@ -11,7 +12,7 @@ main{padding:12px;max-width:760px;margin:0 auto}
 nav#tabs{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:6}
 nav#tabs a{flex:1;text-align:center;padding:14px 0;color:var(--mute);text-decoration:none;font-weight:600;font-size:15px}
 nav#tabs a.on{color:var(--acc)}
-button{font:inherit;border:0;border-radius:10px;padding:11px 14px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
+button{font:inherit;border:0;border-radius:10px;padding:11px 14px;background:var(--acc);color:var(--on-acc);font-weight:600;cursor:pointer}
 button.ghost{background:transparent;color:var(--acc);padding:8px 10px}
 #sheet-close,#sheet-back{width:36px;height:36px;padding:0;border-radius:50%;background:var(--chip);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;margin:4px}
 #sheet-close svg,#sheet-back svg{display:block}
@@ -26,7 +27,7 @@ button:disabled{opacity:.45}
 .mute{color:var(--mute)}.small{font-size:13px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .chip{background:var(--chip);color:var(--ink);border-radius:999px;padding:8px 12px;font-weight:500;font-size:15px}
-.chip.on{background:var(--acc);color:#fff}
+.chip.on{background:var(--acc);color:var(--on-acc)}
 .chip.sm{padding:5px 10px;font-size:13.5px}
 .sec-label{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.05em;margin:10px 2px 0}
 hr.divider{border:0;border-top:1px solid var(--line);margin:14px 0 12px}
@@ -79,7 +80,7 @@ button.trash{padding:10px 14px;display:inline-flex}
 .sheet-head #sheet-actions{display:flex;gap:8px;align-items:center}
 #sheet-actions button.icon{width:44px;height:44px;padding:0;border-radius:50%;display:inline-flex;align-items:center;justify-content:center}
 #sheet-actions button.ghost.icon{background:var(--chip);color:var(--bad)}
-#sheet-actions button.ok{background:#3fae7a;color:#fff}
+#sheet-actions button.ok{background:var(--acc);color:var(--on-acc)}
 #sheet-close .down{display:none}
 #sheet.dock{background:rgba(0,0,0,.12)}
 #sheet.dock .sheet-card{box-shadow:0 -6px 24px rgba(0,0,0,.35);border-top:1px solid var(--line)}
