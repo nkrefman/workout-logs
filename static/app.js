@@ -245,8 +245,8 @@ async function showWorkout(id, isToday) {
   view.append(del);
 }
 
-// clock with a turn-back arrow: "history"
-const HIST_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/><path d="M12 7.5V12l3 2"/></svg>`;
+// past sessions: a small rising line chart (a clock-with-arrow read as "reload")
+const HIST_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16"/><path d="M7.5 15l3.5-4 3 2.5 5-6"/><circle cx="7.5" cy="15" r=".6" fill="currentColor"/><circle cx="11" cy="11" r=".6" fill="currentColor"/><circle cx="14" cy="13.5" r=".6" fill="currentColor"/><circle cx="19" cy="7.5" r=".6" fill="currentColor"/></svg>`;
 function moveCard(e, w) {
   const kind = kindOf(e);
   const card = h(`<div class="card move"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="iconbtn hist" aria-label="${esc(e.display_name)} history" title="History">${HIST_ICON}</button><button class="soft addset">+ Set</button></div>
