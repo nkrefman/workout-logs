@@ -158,6 +158,42 @@ async function route() {
 window.addEventListener("hashchange", route);
 async function refreshMeta() { META = await get("/api/meta"); }
 
+// ------------------------------------------------------------ what's due (goals per body part, set in Settings)
+const daysBetween = (a, b) => Math.round((Date.parse(b + "T12:00") - Date.parse(a + "T12:00")) / 864e5);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+function dueStatus(g, t = today()) {
+  if (!g.goal || !g.last) return null;
+  const since = daysBetween(g.last, t), left = g.goal - since;
+  return { since, left };
+}
+// Card at the top of Today: body parts at or past their goal, soonest-due first; tapping one adds a move for it.
+async function dueCard(w) {
+  const card = h(`<div class="card due"><div class="row"><b class="grow">Due</b><a class="small" href="#/settings">Goals ›</a></div><div class="duelist"></div></div>`);
+  const list = card.querySelector(".duelist");
+  const all = (await get("/api/due")).map(g => ({ ...g, st: dueStatus(g) })).filter(g => g.st && g.st.since > 0);   // done today → not due
+  const due = all.filter(g => g.st.left <= 0).sort((a, b) => a.st.left - b.st.left);
+  const soon = all.filter(g => g.st.left === 1);
+  for (const g of due) {
+    const over = -g.st.left;
+    const row = h(`<button class="duerow">${bodyIcon(g.group, 28)}<span class="grow"><span><b>${esc(g.group)}</b><span class="pill ${over ? "late" : ""}">${over ? `${plural(over, "day")} overdue` : "due today"}</span></span>
+      <span class="small mute">${plural(g.st.since, "day")} ago · goal every ${plural(g.goal, "day")}</span>
+      ${g.last_moves.length ? `<span class="small mute">Last time: ${esc(g.last_moves.slice(0, 4).join(", "))}</span>` : ""}</span><span class="mute">+</span></button>`);
+    row.onclick = async () => {
+      let wk = w;
+      if (!wk) { wk = await api("POST", "/api/workout", {}); await showWorkout(wk.id, true); wk = await get(`/api/workout/${wk.id}`); }
+      const gr = META.groups.find(x => x.id === g.group_id);
+      openSheet(`Add ${gr.name} move`, body => pickMovement(body, gr, wk));
+    };
+    list.append(row);
+  }
+  if (!due.length) {
+    const next = all.filter(g => g.st.left > 0).sort((a, b) => a.st.left - b.st.left)[0];
+    list.append(h(`<div class="small mute">Nothing due.${next ? ` Next: ${esc(next.group)} in ${plural(next.st.left, "day")}.` : ""}</div>`));
+  }
+  if (soon.length) list.append(h(`<div class="small mute" style="margin-top:6px">Due tomorrow: ${esc(soon.map(g => g.group).join(", "))}</div>`));
+  return card;
+}
+
 // ------------------------------------------------------------ today
 async function showToday() {
   $("#title").textContent = "Today";
@@ -167,7 +203,7 @@ async function showToday() {
   view.innerHTML = "";
   const start = h(`<div class="card"><p style="margin-top:0">No workout logged today.</p><button class="big">Start workout</button></div>`);
   start.querySelector("button").onclick = async () => { const w = await api("POST", "/api/workout", {}); await showWorkout(w.id, true); };
-  view.append(start, h(`<h2>Recent</h2>`), workoutList(ws.slice(0, 6)));
+  view.append(await dueCard(null), start, h(`<h2>Recent</h2>`), workoutList(ws.slice(0, 6)));
 }
 
 function workoutList(ws) {
@@ -195,6 +231,7 @@ async function showWorkout(id, isToday) {
   const dateIn = head.querySelector("input"), notesIn = head.querySelector("textarea");
   notesIn.onchange = () => api("PUT", `/api/workout/${id}`, { notes: notesIn.value }).then(() => toast("Notes saved"));
   dateIn.onchange = () => api("PUT", `/api/workout/${id}`, { date: dateIn.value }).then(() => toast("Date changed"));
+  if (isToday && w.date === today()) view.append(await dueCard(w));
   view.append(head);
   for (const e of w.entries) view.append(moveCard(e, w));
   const add = h(`<button class="big">+ Add move</button>`);
@@ -855,6 +892,27 @@ function niceStep(raw) { const p = Math.pow(10, Math.floor(Math.log10(raw || 1))
 async function showSettings() {
   $("#title").textContent = "Settings";
   view.innerHTML = "";
+  // goals: how often each body part should be the main focus of a workout
+  view.append(h(`<h2>Goals</h2>`), h(`<p class="desc">How often each body part should be worked (as a move's main muscle group). Anything at or past its goal shows under Due on Today. Goals start from how often you've trained each part lately.</p>`));
+  const [dueNow, settings] = await Promise.all([get("/api/due"), get("/api/settings")]);
+  const gcard = h(`<div class="card"></div>`);
+  const opts = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 21, 28, 30, 45, 60];
+  for (const g of dueNow) {
+    const st = dueStatus(g);
+    const vals = opts.includes(g.goal) ? opts : [...opts, g.goal].sort((a, b) => a - b);
+    const row = h(`<div class="row goalrow">${bodyIcon(g.group, 26)}<span class="grow"><b>${esc(g.group)}</b><br><span class="small mute">${g.typical ? `lately every ~${plural(g.typical, "day")}` : "no recent pattern"}${g.last ? ` · last ${st && st.since === 0 ? "today" : nice(g.last)}` : ""}</span></span>
+      <select>${vals.map(v => `<option value="${v}" ${v === g.goal ? "selected" : ""}>${v ? (v === 1 ? "every day" : `every ${v} days`) : "no goal"}</option>`).join("")}</select></div>`);
+    row.querySelector("select").onchange = async ev => {
+      // save every group's current goal, so the ones still on "lately" don't drift later
+      const goals = Object.fromEntries(dueNow.map(x => [x.group, x.goal]));
+      Object.assign(goals, settings.group_goals || {});
+      goals[g.group] = g.goal = +ev.target.value;
+      settings.group_goals = goals;
+      await api("PUT", "/api/settings", { group_goals: goals }); toast(`${g.group}: ${ev.target.selectedOptions[0].text}`);
+    };
+    gcard.append(row);
+  }
+  view.append(gcard);
   // brands
   view.append(h(`<h2>Brands</h2>`), h(`<p class="desc">Resistance brands are offered for machine and cable moves, cardio brands for cardio. A brand can be on both lists.</p>`));
   const bcard = h(`<div class="card"></div>`);

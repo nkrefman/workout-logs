@@ -110,3 +110,10 @@ button.trash{padding:10px 14px;display:inline-flex}
 .bdg{display:inline-block;font-size:12px;font-weight:600;line-height:1.5;padding:0 7px;margin:2px 4px 0 0;border-radius:999px;cursor:pointer;
   background:color-mix(in srgb,#e9b949 20%,transparent);color:#9a6b00;white-space:nowrap}
 @media (prefers-color-scheme:dark){.bdg{color:#f2cf6b}}
+/* due */
+.duerow{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;color:var(--ink);border:0;border-top:1px solid var(--line);padding:9px 0;border-radius:0;font:inherit}
+.duelist .duerow:first-child{border-top:0}
+.duerow .grow > *{display:block}.due a{text-decoration:none;color:var(--acc)}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:0 7px;border-radius:999px;margin-left:6px;background:var(--acc2);color:var(--acc)}
+.pill.late{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.goalrow{gap:10px;padding:7px 0;border-top:1px solid var(--line)}.goalrow:first-child{border-top:0}.goalrow select{width:auto}

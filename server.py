@@ -4,6 +4,7 @@ Serves the app on 127.0.0.1 and on this Mac's NordVPN Meshnet address (Meshnet p
 usage: python3 -I server.py [port]      (default 8201)
 Backs up data/workouts.sqlite on start (data/backups, newest 30 kept).
 """
+import datetime
 import ipaddress
 import json
 import os
@@ -33,7 +34,8 @@ KG = 2.2046226218
 
 SETTINGS_PATH = os.path.join(os.path.dirname(db.DB_PATH), "settings.json")
 DEFAULT_SETTINGS = {"chart_gap_days": 92,   # dots further apart than this are not joined on charts
-                    "chart_range": "all"}  # "3m" | "1y" | "3y" | "all" | {"from": "YYYY-MM", "to": "YYYY-MM"}
+                    "chart_range": "all",  # "3m" | "1y" | "3y" | "all" | {"from": "YYYY-MM", "to": "YYYY-MM"}
+                    "group_goals": {}}     # muscle group name -> train it every N days (0 = no goal); unset groups use how often lately
 
 
 def load_settings():
@@ -159,6 +161,31 @@ def workouts(before=None, limit=30):
                 sum(len(b["entries"].get(eid, [])) for eid in entry_ids.get(w["id"], []))
             w["items"] = [{"name": n, "grp": g} for n, g in dict.fromkeys((e["display_name"], e["grp"]) for e in mine)]
     return ws
+
+
+def due(q=None):
+    """Per muscle group: last day it was the main group of a logged set, how often lately, and the goal (every N days)."""
+    goals = load_settings().get("group_goals") or {}
+    out = []
+    for g in rows("SELECT * FROM muscle_group ORDER BY sort"):
+        dates = [r["date"] for r in rows("""SELECT DISTINCT w.date FROM workout w JOIN entry e ON e.workout_id = w.id
+                     JOIN exercise x ON x.id = e.exercise_id JOIN movement m ON m.id = x.movement_id
+                     WHERE m.muscle_group_id = ? AND EXISTS (SELECT 1 FROM sets s WHERE s.entry_id = e.id AND NOT s.warmup)
+                     ORDER BY w.date""", (g["id"],))]
+        # how often lately: median days between sessions in the last year, ignoring breaks of a month or more
+        recent = [d for d in dates if d >= (datetime.date.today() - datetime.timedelta(days=365)).isoformat()]
+        ds = [datetime.date.fromisoformat(d) for d in recent]
+        gaps = sorted((b - a).days for a, b in zip(ds, ds[1:]) if (b - a).days < 30)
+        typical = gaps[len(gaps) // 2] if len(gaps) >= 3 else None
+        goal = goals.get(g["name"], typical or 0)
+        last_moves = []
+        if dates:
+            last_moves = [r["display_name"] for r in rows("""SELECT DISTINCT x.display_name FROM workout w JOIN entry e ON e.workout_id = w.id
+                     JOIN exercise x ON x.id = e.exercise_id JOIN movement m ON m.id = x.movement_id
+                     WHERE m.muscle_group_id = ? AND w.date = ? ORDER BY e.seq""", (g["id"], dates[-1]))]
+        out.append({"group_id": g["id"], "group": g["name"], "last": dates[-1] if dates else None, "typical": typical,
+                    "goal": goal, "goal_set": g["name"] in goals, "last_moves": last_moves})
+    return out
 
 
 def last_time(q):
@@ -420,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
             routes = {"/api/meta": meta, "/api/workouts": lambda: workouts(q.get("before"), int(q.get("limit", 30))),
                       "/api/last": lambda: last_time(q), "/api/history": lambda: history(q), "/api/group-history": lambda: group_history(q),
                       "/api/combos": lambda: combos(q), "/api/settings": load_settings,
-                      "/api/move-history": lambda: move_history(q)}
+                      "/api/move-history": lambda: move_history(q), "/api/due": due}
             if p.startswith("/api/workout/"):
                 return self.api(lambda: workout(int(p.rsplit("/", 1)[1])))
             if p in routes:
