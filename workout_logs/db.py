@@ -98,7 +98,7 @@ VOCAB = {
     "support": ("Support", ["chest incline"]),
     "elbows": ("Elbows", ["wide"]),
     "pulley": ("Pulley", ["floor"]),
-    "range": ("Range", ["+45° to horizontal"]),
+    "range": ("Range", ["horizontal to -45°"]),
     "feet": ("Feet", ["one", "two"]),
     "on": ("On", ["stability ball"]),
 }
