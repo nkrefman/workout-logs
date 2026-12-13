@@ -99,3 +99,9 @@ button.trash{padding:10px 14px;display:inline-flex}
 .set.editing{background:var(--acc2);opacity:1}
 .tiles.two{grid-template-columns:1fr 1fr;margin-top:6px}
 .wtitle{font-size:18px;font-weight:700;color:var(--ink);margin-bottom:2px}
+/* body-part icons */
+.bicon{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;border-radius:28%;background:color-mix(in srgb,var(--gc) 16%,transparent)}
+.bicon svg{width:84%;height:84%}.bicon .fig{fill:var(--mute);opacity:.45}
+.gbadge{display:inline-flex;align-items:center;gap:5px;font-size:14px;margin:4px 0 2px}
+.mlist{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;margin-top:4px}.mlist span{display:inline-flex;align-items:center;gap:3px}
+.chip.gchip{display:inline-flex;align-items:center;gap:4px}

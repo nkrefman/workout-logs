@@ -140,6 +140,7 @@ def workouts(before=None, limit=30):
             w["groups"] = gn.get(w["id"], [])
             w["title"] = " + ".join(w["groups"])
             w["names"] = list(dict.fromkeys(e["display_name"] for e in mine))
+            w["items"] = [{"name": n, "grp": g} for n, g in dict.fromkeys((e["display_name"], e["grp"]) for e in mine)]
     return ws
 
 

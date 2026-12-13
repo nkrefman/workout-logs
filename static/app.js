@@ -24,6 +24,43 @@ function toast(msg) { const t = h(`<div class="toast">${esc(msg)}</div>`); docum
 function equip(e) { return e.implement || [e.brand, e.model].filter(Boolean).join(" ") || ""; }
 function optTags(o) { return Object.entries(o || {}).map(([k, v]) => `<span class="tag">${esc(v === "yes" ? (META.vocab[k]?.label || k) : v)}</span>`).join(""); }
 function setupText(e) { return [equip(e), ...Object.entries(e.options || {}).map(([k, v]) => v === "yes" ? (META.vocab[k]?.label || k) : v)].filter(Boolean).join(" · "); }
+// ------------------------------------------------------------ body-part icons
+// A small figure with the worked area lit in the group's colour (Cardio is a heart).
+const GROUP_COLOR = { "Chest": "#e4572e", "Upper Back": "#2a9d8f", "Lower Back": "#9b5de5", "Shoulders": "#f4a261", "Biceps": "#3a86ff",
+  "Triceps": "#5e60ce", "Legs": "#43aa8b", "Abs": "#e9b949", "Cardio": "#e63946" };
+const FIG = `<circle cx="10" cy="3.2" r="2.6"/><rect x="6" y="6.5" width="8" height="11" rx="2"/><circle cx="5.6" cy="7.9" r="1.9"/><circle cx="14.4" cy="7.9" r="1.9"/>
+  <rect x="3.4" y="8.6" width="2.6" height="6" rx="1.3"/><rect x="14" y="8.6" width="2.6" height="6" rx="1.3"/><rect x="2.9" y="14.9" width="2.4" height="5.6" rx="1.2"/>
+  <rect x="14.7" y="14.9" width="2.4" height="5.6" rx="1.2"/><rect x="6.3" y="17.9" width="3.4" height="7" rx="1.5"/><rect x="10.3" y="17.9" width="3.4" height="7" rx="1.5"/>
+  <rect x="6.6" y="25.2" width="2.8" height="6.3" rx="1.3"/><rect x="10.6" y="25.2" width="2.8" height="6.3" rx="1.3"/>`;
+const HILITE = {
+  "Chest": `<rect x="6.5" y="7.2" width="3.3" height="3.6" rx="1.2"/><rect x="10.2" y="7.2" width="3.3" height="3.6" rx="1.2"/>`,
+  "Abs": `<rect x="7.8" y="11.2" width="4.4" height="6" rx="1"/>`,
+  "Upper Back": `<path d="M6.3 7 L13.7 7 L12.6 12.4 L7.4 12.4 Z"/>`,
+  "Lower Back": `<rect x="7.3" y="12.6" width="5.4" height="4.6" rx="1"/>`,
+  "Shoulders": `<circle cx="5.6" cy="7.9" r="1.9"/><circle cx="14.4" cy="7.9" r="1.9"/>`,
+  "Biceps": `<rect x="3.4" y="8.6" width="2.6" height="6" rx="1.3"/><rect x="14" y="8.6" width="2.6" height="6" rx="1.3"/>`,
+  "Triceps": `<rect x="3.4" y="8.6" width="2.6" height="6" rx="1.3"/><rect x="14" y="8.6" width="2.6" height="6" rx="1.3"/>`,
+  "Legs": `<rect x="6.3" y="17.9" width="3.4" height="7" rx="1.5"/><rect x="10.3" y="17.9" width="3.4" height="7" rx="1.5"/>
+    <rect x="6.6" y="25.2" width="2.8" height="6.3" rx="1.3"/><rect x="10.6" y="25.2" width="2.8" height="6.3" rx="1.3"/>`,
+};
+// back-view groups get a dashed outline so they read differently from the front ones (Biceps vs Triceps)
+const BACK_VIEW = new Set(["Upper Back", "Lower Back", "Triceps"]);
+function bodyIcon(group, size = 22) {
+  const c = GROUP_COLOR[group] || "var(--mute)";
+  const tile = svg => `<span class="bicon" style="width:${size}px;height:${size}px;--gc:${c}">${svg}</span>`;
+  if (group === "Cardio") return tile(`<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="${c}" d="M10 17.5 C4 13 1.5 10 1.5 6.6 A4.2 4.2 0 0 1 10 4.6 A4.2 4.2 0 0 1 18.5 6.6 C18.5 10 16 13 10 17.5 Z"/><path d="M3 9.6 h4 l1.4 -2.6 l2.2 5 l1.6 -2.4 h4.8" fill="none" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg>`);
+  const back = BACK_VIEW.has(group) ? `<path d="M10 6.6 V17.4" stroke="var(--card)" stroke-width=".8"/>` : "";
+  // legs show the whole figure; everything else is cropped to the upper body so the lit part is big enough to see
+  const vb = group === "Legs" ? "-2 0 24 32" : "1.5 0 17 19";
+  return tile(`<svg viewBox="${vb}" aria-hidden="true"><g class="fig">${FIG}</g><g fill="${c}">${HILITE[group] || ""}</g>${back}</svg>`);
+}
+function groupOf(e) { const m = movement(e.movement_id); return m && META.groups.find(g => g.id === m.muscle_group_id)?.name; }
+// "<icon> Biceps · also Forearms" under a move's name
+function groupBadge(e) {
+  const g = groupOf(e); if (!g) return "";
+  const also = (movement(e.movement_id)?.secondary_groups || []).filter(x => x !== g);
+  return `<span class="gbadge">${bodyIcon(g, 20)}<b style="color:${GROUP_COLOR[g] || "inherit"}">${esc(g)}</b>${also.length ? `<span class="mute small"> · also ${esc(also.join(", "))}</span>` : ""}</span>`;
+}
 function moveTags(e) { const q = equip(e); return (q ? `<span class="tag">${esc(q)}</span>` : "") + optTags(e.options); }
 function movement(id) { return META.movements.find(m => m.id === id); }
 function exercisesOf(mid) { return META.exercises.filter(x => x.movement_id === mid); }
@@ -118,7 +155,7 @@ function workoutList(ws) {
   const box = h(`<div class="list"></div>`);
   for (const w of ws) {
     box.append(h(`<a class="card" href="#/workout/${w.id}"><div class="wtitle">${esc(w.title || "No moves yet")}</div>
-      <div class="row small mute"><span class="grow">${esc(nice(w.date))}</span><span>${w.moves} moves · ${w.sets} sets</span></div>${w.notes ? `<div class="small mute note">${esc(w.notes)}</div>` : ""}<div class="small">${esc(w.names.slice(0, 6).join(", "))}${w.names.length > 6 ? "…" : ""}</div></a>`));
+      <div class="row small mute"><span class="grow">${esc(nice(w.date))}</span><span>${w.moves} moves · ${w.sets} sets</span></div>${w.notes ? `<div class="small mute note">${esc(w.notes)}</div>` : ""}<div class="mlist">${(w.items || []).slice(0, 8).map(x => `<span>${bodyIcon(x.grp, 16)}${esc(x.name)}</span>`).join("")}${(w.items || []).length > 8 ? `<span class="mute">+${w.items.length - 8} more</span>` : ""}</div></a>`));
   }
   return box;
 }
@@ -150,7 +187,7 @@ async function showWorkout(id, isToday) {
 function moveCard(e, w) {
   const kind = kindOf(e);
   const card = h(`<div class="card move"><div class="row"><h3 class="grow"><a href="javascript:void 0" class="hist">${esc(e.display_name)} <span class="mute small">history ›</span></a></h3><button class="soft">+ Set</button></div>
-    <div>${moveTags(e)}</div><div class="sets"></div><div class="last"></div></div>`);
+    <div>${groupBadge(e)}</div><div>${moveTags(e)}</div><div class="sets"></div><div class="last"></div></div>`);
   e._card = card;
   const sets = card.querySelector(".sets");
   e.sets.forEach((s, i) => {
@@ -206,7 +243,7 @@ async function moveHistory(cur, w) {
   openSheet(`${cur.display_name} history`, body => {
     const draw = () => {
       body.innerHTML = "";
-      body.append(h(`<div class="desc">${esc(cur.display_name)} ${moveTags(cur)}</div>`));
+      body.append(h(`<div class="desc">${esc(cur.display_name)} ${moveTags(cur)}<div>${groupBadge(cur)}</div></div>`));
       const sc = h(`<div class="chips"><button class="chip sm" data-s="setup">This setup</button><button class="chip sm" data-s="all">All setups of ${esc(movement(mid).name)}</button></div>`);
       sc.querySelectorAll("[data-s]").forEach(b => { b.classList.toggle("on", b.dataset.s === scope); b.onclick = () => { scope = b.dataset.s; draw(); }; });
       body.append(sc);
@@ -603,7 +640,7 @@ async function showCharts(mid) {
   pick.append(h(`<div class="sec-label">Muscle group</div>`));
   const gchips = h(`<div class="chips"></div>`);
   for (const g of META.groups) {
-    const b = h(`<button class="chip ${chartState.group === g.id ? "on" : ""}">${esc(g.name)}</button>`);
+    const b = h(`<button class="chip gchip ${chartState.group === g.id ? "on" : ""}">${bodyIcon(g.name, 18)}${esc(g.name)}</button>`);
     b.onclick = () => { location.hash = `#/charts/g${g.id}`; };   // picking a body part opens its "All moves" chart
     gchips.append(b);
   }
