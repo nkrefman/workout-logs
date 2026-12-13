@@ -28,30 +28,39 @@ function setupText(e) { return [equip(e), ...Object.entries(e.options || {}).map
 // A small figure with the worked area lit in the group's colour (Cardio is a heart).
 const GROUP_COLOR = { "Chest": "#e4572e", "Upper Back": "#2a9d8f", "Lower Back": "#9b5de5", "Shoulders": "#f4a261", "Biceps": "#3a86ff",
   "Triceps": "#5e60ce", "Legs": "#43aa8b", "Abs": "#e9b949", "Cardio": "#e63946" };
-const FIG = `<circle cx="10" cy="3.2" r="2.6"/><rect x="6" y="6.5" width="8" height="11" rx="2"/><circle cx="5.6" cy="7.9" r="1.9"/><circle cx="14.4" cy="7.9" r="1.9"/>
-  <rect x="3.4" y="8.6" width="2.6" height="6" rx="1.3"/><rect x="14" y="8.6" width="2.6" height="6" rx="1.3"/><rect x="2.9" y="14.9" width="2.4" height="5.6" rx="1.2"/>
-  <rect x="14.7" y="14.9" width="2.4" height="5.6" rx="1.2"/><rect x="6.3" y="17.9" width="3.4" height="7" rx="1.5"/><rect x="10.3" y="17.9" width="3.4" height="7" rx="1.5"/>
-  <rect x="6.6" y="25.2" width="2.8" height="6.3" rx="1.3"/><rect x="10.6" y="25.2" width="2.8" height="6.3" rx="1.3"/>`;
+// One smooth outline (torso + legs) and two arms, defined once in a hidden <svg> and reused by every icon.
+// Outlines come from hand-placed points smoothed into curves (see tools/figure_paths.py).
+const FIG_DEFS = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <path id="bp-body" d="M21.90 11.40C22.62 11.77 21.80 13.03 22.40 13.60C23.00 14.17 24.50 14.42 25.50 14.80C26.50 15.18 27.88 15.20 28.40 15.90C28.92 16.60 28.68 17.82 28.60 19.00C28.52 20.18 28.20 21.57 27.90 23.00C27.60 24.43 26.97 26.27 26.80 27.60C26.63 28.93 26.73 29.83 26.90 31.00C27.07 32.17 27.63 33.18 27.80 34.60C27.97 36.02 28.02 37.85 27.90 39.50C27.78 41.15 27.37 43.12 27.10 44.50C26.83 45.88 26.35 46.63 26.30 47.80C26.25 48.97 26.83 50.13 26.80 51.50C26.77 52.87 26.42 54.65 26.10 56.00C25.78 57.35 24.93 58.65 24.90 59.60C24.87 60.55 25.95 61.17 25.90 61.70C25.85 62.23 25.22 62.65 24.60 62.80C23.98 62.95 22.65 63.00 22.20 62.60C21.75 62.20 21.92 61.25 21.90 60.40C21.88 59.55 22.13 58.82 22.10 57.50C22.07 56.18 21.77 54.08 21.70 52.50C21.63 50.92 21.75 49.58 21.70 48.00C21.65 46.42 21.52 44.53 21.40 43.00C21.28 41.47 21.23 39.80 21.00 38.80C20.77 37.80 20.33 37.00 20.00 37.00C19.67 37.00 19.23 37.80 19.00 38.80C18.77 39.80 18.72 41.47 18.60 43.00C18.48 44.53 18.35 46.42 18.30 48.00C18.25 49.58 18.37 50.92 18.30 52.50C18.23 54.08 17.93 56.18 17.90 57.50C17.87 58.82 18.12 59.55 18.10 60.40C18.08 61.25 18.25 62.20 17.80 62.60C17.35 63.00 16.02 62.95 15.40 62.80C14.78 62.65 14.15 62.23 14.10 61.70C14.05 61.17 15.13 60.55 15.10 59.60C15.07 58.65 14.22 57.35 13.90 56.00C13.58 54.65 13.23 52.87 13.20 51.50C13.17 50.13 13.75 48.97 13.70 47.80C13.65 46.63 13.17 45.88 12.90 44.50C12.63 43.12 12.22 41.15 12.10 39.50C11.98 37.85 12.03 36.02 12.20 34.60C12.37 33.18 12.93 32.17 13.10 31.00C13.27 29.83 13.37 28.93 13.20 27.60C13.03 26.27 12.40 24.43 12.10 23.00C11.80 21.57 11.48 20.18 11.40 19.00C11.32 17.82 11.08 16.60 11.60 15.90C12.12 15.20 13.50 15.18 14.50 14.80C15.50 14.42 17.00 14.17 17.60 13.60C18.20 13.03 17.38 11.77 18.10 11.40C18.82 11.03 21.18 11.03 21.90 11.40Z"/>
+  <path id="bp-armr" d="M27.20 15.30C27.53 14.70 29.40 15.42 30.20 15.90C31.00 16.38 31.60 17.18 32.00 18.20C32.40 19.22 32.43 20.70 32.60 22.00C32.77 23.30 32.85 24.77 33.00 26.00C33.15 27.23 33.32 28.15 33.50 29.40C33.68 30.65 33.98 32.17 34.10 33.50C34.22 34.83 34.13 36.28 34.20 37.40C34.27 38.52 34.55 39.30 34.50 40.20C34.45 41.10 34.25 42.28 33.90 42.80C33.55 43.32 32.80 43.57 32.40 43.30C32.00 43.03 31.67 42.02 31.50 41.20C31.33 40.38 31.53 39.57 31.40 38.40C31.27 37.23 30.97 35.60 30.70 34.20C30.43 32.80 30.05 31.27 29.80 30.00C29.55 28.73 29.38 27.80 29.20 26.60C29.02 25.40 28.87 23.98 28.70 22.80C28.53 21.62 28.45 20.75 28.20 19.50C27.95 18.25 26.87 15.90 27.20 15.30Z"/><path id="bp-arml" d="M12.80 15.30C12.47 14.70 10.60 15.42 9.80 15.90C9.00 16.38 8.40 17.18 8.00 18.20C7.60 19.22 7.57 20.70 7.40 22.00C7.23 23.30 7.15 24.77 7.00 26.00C6.85 27.23 6.68 28.15 6.50 29.40C6.32 30.65 6.02 32.17 5.90 33.50C5.78 34.83 5.87 36.28 5.80 37.40C5.73 38.52 5.45 39.30 5.50 40.20C5.55 41.10 5.75 42.28 6.10 42.80C6.45 43.32 7.20 43.57 7.60 43.30C8.00 43.03 8.33 42.02 8.50 41.20C8.67 40.38 8.47 39.57 8.60 38.40C8.73 37.23 9.03 35.60 9.30 34.20C9.57 32.80 9.95 31.27 10.20 30.00C10.45 28.73 10.62 27.80 10.80 26.60C10.98 25.40 11.13 23.98 11.30 22.80C11.47 21.62 11.55 20.75 11.80 19.50C12.05 18.25 13.13 15.90 12.80 15.30Z"/>
+  <clipPath id="bc-body"><use href="#bp-body"/></clipPath>
+  <clipPath id="bc-arms"><use href="#bp-armr"/><use href="#bp-arml"/></clipPath>
+  <clipPath id="bc-all"><use href="#bp-body"/><use href="#bp-armr"/><use href="#bp-arml"/></clipPath>
+</defs></svg>`;
+document.body.insertAdjacentHTML("afterbegin", FIG_DEFS);
+const FIG = `<circle cx="20" cy="6.6" r="4.4"/><use href="#bp-body"/><use href="#bp-armr"/><use href="#bp-arml"/>`;
+// the lit area: shapes clipped to the outline, so they follow its curves
 const HILITE = {
-  "Chest": `<rect x="6.5" y="7.2" width="3.3" height="3.6" rx="1.2"/><rect x="10.2" y="7.2" width="3.3" height="3.6" rx="1.2"/>`,
-  "Abs": `<rect x="7.8" y="11.2" width="4.4" height="6" rx="1"/>`,
-  "Upper Back": `<path d="M6.3 7 L13.7 7 L12.6 12.4 L7.4 12.4 Z"/>`,
-  "Lower Back": `<rect x="7.3" y="12.6" width="5.4" height="4.6" rx="1"/>`,
-  "Shoulders": `<circle cx="5.6" cy="7.9" r="1.9"/><circle cx="14.4" cy="7.9" r="1.9"/>`,
-  "Biceps": `<rect x="3.4" y="8.6" width="2.6" height="6" rx="1.3"/><rect x="14" y="8.6" width="2.6" height="6" rx="1.3"/>`,
-  "Triceps": `<rect x="3.4" y="8.6" width="2.6" height="6" rx="1.3"/><rect x="14" y="8.6" width="2.6" height="6" rx="1.3"/>`,
-  "Legs": `<rect x="6.3" y="17.9" width="3.4" height="7" rx="1.5"/><rect x="10.3" y="17.9" width="3.4" height="7" rx="1.5"/>
-    <rect x="6.6" y="25.2" width="2.8" height="6.3" rx="1.3"/><rect x="10.6" y="25.2" width="2.8" height="6.3" rx="1.3"/>`,
+  "Chest": `<g clip-path="url(#bc-body)"><path d="M20.5 16.4 C23.5 15.2 27 15.6 28.8 17.5 L28 22.2 C25.5 23.8 22.4 23.6 20.5 22.6 Z"/><path d="M19.5 16.4 C16.5 15.2 13 15.6 11.2 17.5 L12 22.2 C14.5 23.8 17.6 23.6 19.5 22.6 Z"/></g>`,
+  "Abs": `<g clip-path="url(#bc-body)"><rect x="16.6" y="24" width="3" height="2.8" rx="1"/><rect x="20.4" y="24" width="3" height="2.8" rx="1"/>
+    <rect x="16.6" y="27.4" width="3" height="2.8" rx="1"/><rect x="20.4" y="27.4" width="3" height="2.8" rx="1"/>
+    <rect x="16.8" y="30.8" width="2.8" height="3" rx="1"/><rect x="20.4" y="30.8" width="2.8" height="3" rx="1"/></g>`,
+  "Upper Back": `<path clip-path="url(#bc-body)" d="M17 13.6 L23 13.6 L29 16.4 L28 23.6 C25 26.5 22.5 28.4 20 29.6 C17.5 28.4 15 26.5 12 23.6 L11 16.4 Z"/>`,
+  "Lower Back": `<path clip-path="url(#bc-body)" d="M14 27.4 C16.5 29 18.3 30 20 30.8 C21.7 30 23.5 29 26 27.4 L27.5 35 L12.5 35 Z"/>`,
+  "Shoulders": `<g clip-path="url(#bc-all)"><circle cx="30" cy="18.4" r="3.6"/><circle cx="10" cy="18.4" r="3.6"/></g>`,
+  "Biceps": `<rect clip-path="url(#bc-arms)" x="0" y="19.6" width="40" height="8.6"/>`,
+  "Triceps": `<rect clip-path="url(#bc-arms)" x="0" y="19.6" width="40" height="8.6"/>`,
+  "Legs": `<rect clip-path="url(#bc-body)" x="0" y="35.6" width="40" height="30"/>`,
 };
-// back-view groups get a dashed outline so they read differently from the front ones (Biceps vs Triceps)
+// back-view groups get a spine line so they read differently from the front ones (Biceps vs Triceps)
 const BACK_VIEW = new Set(["Upper Back", "Lower Back", "Triceps"]);
 function bodyIcon(group, size = 22) {
   const c = GROUP_COLOR[group] || "var(--mute)";
   const tile = svg => `<span class="bicon" style="width:${size}px;height:${size}px;--gc:${c}">${svg}</span>`;
   if (group === "Cardio") return tile(`<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="${c}" d="M10 17.5 C4 13 1.5 10 1.5 6.6 A4.2 4.2 0 0 1 10 4.6 A4.2 4.2 0 0 1 18.5 6.6 C18.5 10 16 13 10 17.5 Z"/><path d="M3 9.6 h4 l1.4 -2.6 l2.2 5 l1.6 -2.4 h4.8" fill="none" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg>`);
-  const back = BACK_VIEW.has(group) ? `<path d="M10 6.6 V17.4" stroke="var(--card)" stroke-width=".8"/>` : "";
+  const back = BACK_VIEW.has(group) ? `<path d="M20 13.6 V34" stroke="var(--card)" stroke-width="1" stroke-linecap="round" opacity=".8"/>` : "";
   // legs show the whole figure; everything else is cropped to the upper body so the lit part is big enough to see
-  const vb = group === "Legs" ? "-2 0 24 32" : "1.5 0 17 19";
+  const vb = group === "Legs" ? "-11 1 62 63" : "2 1.5 36 36";
   return tile(`<svg viewBox="${vb}" aria-hidden="true"><g class="fig">${FIG}</g><g fill="${c}">${HILITE[group] || ""}</g>${back}</svg>`);
 }
 function groupOf(e) { const m = movement(e.movement_id); return m && META.groups.find(g => g.id === m.muscle_group_id)?.name; }
