@@ -50,9 +50,9 @@ input[type=number]{font-size:20px;text-align:center;font-weight:600}
 .step{display:flex;align-items:center;gap:6px}
 .step button{background:var(--chip);color:var(--ink);width:46px;padding:10px 0;font-size:20px}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}
-#sheet{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:20;display:flex;align-items:flex-end}
+#sheet{position:fixed;inset:0;height:100vh;height:100dvh;background:rgba(0,0,0,.4);z-index:20;display:flex;align-items:flex-end}
 #sheet[hidden]{display:none}
-.sheet-card{background:var(--bg);width:100%;max-width:760px;margin:0 auto;max-height:92vh;overflow:auto;border-radius:16px 16px 0 0;padding:0 12px calc(16px + env(safe-area-inset-bottom))}
+.sheet-card{background:var(--bg);width:100%;max-width:760px;margin:0 auto;max-height:92vh;max-height:calc(100dvh - 40px);overflow:auto;border-radius:16px 16px 0 0;padding:0 12px calc(16px + env(safe-area-inset-bottom))}
 .sheet-head{position:sticky;top:0;background:var(--bg);display:flex;align-items:center;justify-content:space-between;padding:10px 0;z-index:2}
 h2{font-size:15px;color:var(--mute);margin:16px 2px 6px;text-transform:uppercase;letter-spacing:.04em}
 .chart{width:100%;height:auto;display:block}
