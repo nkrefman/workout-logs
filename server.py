@@ -106,13 +106,14 @@ def entry_rows(where, args):
 
 
 def group_names(workout_ids):
-    """Main muscle groups per workout, in the standard order (Chest, Upper Back, ... Cardio)."""
+    """Main muscle groups per workout, in the order they were first worked (move order in the workout)."""
     if not workout_ids:
         return {}
     out = {}
-    for r in rows(f"""SELECT DISTINCT e.workout_id, g.name, g.sort FROM entry e JOIN exercise x ON x.id = e.exercise_id
+    for r in rows(f"""SELECT e.workout_id, g.name, min(e.seq) AS first FROM entry e JOIN exercise x ON x.id = e.exercise_id
                       JOIN movement m ON m.id = x.movement_id JOIN muscle_group g ON g.id = m.muscle_group_id
-                      WHERE e.workout_id IN ({','.join('?' * len(workout_ids))}) ORDER BY g.sort""", list(workout_ids)):
+                      WHERE e.workout_id IN ({','.join('?' * len(workout_ids))})
+                      GROUP BY e.workout_id, g.id ORDER BY e.workout_id, first, g.sort""", list(workout_ids)):
         out.setdefault(r["workout_id"], []).append(r["name"])
     return out
 
