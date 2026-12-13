@@ -585,7 +585,7 @@ const METRICS = {
   cardio: [["duration_min", "Minutes"], ["resistance", "Resistance level"], ["distance_mi", "Distance (mi)"], ["mph", "Speed (mph)"], ["calories", "Calories"]],
   timed: [["duration_s", "Seconds"]],
 };
-const chartState = { group: null, movement: null, metric: null, range: "all", shown: new Map(),
+const chartState = { group: null, movement: null, metric: null, range: null, shown: new Map(), editing: null,
   gap: null };   // days between points before the line breaks; loaded from data/settings.json
 const GAPS = [[31, "1 month"], [92, "3 months"], [183, "6 months"], [365, "1 year"], [100000, "Always"]];
 const DEFAULT_LINES = 4;   // the most-logged setups are shown; the rest start hidden
@@ -594,7 +594,7 @@ async function showCharts(mid) {
   $("#title").textContent = "Charts";
   view.innerHTML = "";
   if (mid) { chartState.movement = +mid; chartState.group = movement(+mid).muscle_group_id; }
-  if (chartState.gap == null) chartState.gap = (await get("/api/settings")).chart_gap_days;
+  if (chartState.gap == null) { const st = await get("/api/settings"); chartState.gap = st.chart_gap_days; chartState.range = st.chart_range; }
   view.append(h(`<div class="sec-label">Muscle group</div>`));
   const gchips = h(`<div class="chips"></div>`);
   for (const g of META.groups) {
@@ -626,44 +626,101 @@ async function showCharts(mid) {
     b.onclick = () => { chartState.metric = k; showCharts(chartState.movement); };
     mc.append(b);
   }
+  // ---- time range: shortcuts, plus From/To month-year spinners; the choice is saved as the new default
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const PRESETS = [["3m", "3 months", 91], ["1y", "1 year", 365], ["3y", "3 years", 1096], ["all", "All", 0]];
+  const allDates = data.series.flatMap(s => s.points.map(p => p.date)).sort();
+  const firstYM = (allDates[0] || today()).slice(0, 7), nowYM = today().slice(0, 7);
+  const ymLabel = ym => `${MONTHS[+ym.slice(5, 7) - 1]} ${ym.slice(0, 4)}`;
+  const bounds = () => {   // [fromYM, toYM, sinceDate, untilDate]
+    const r = chartState.range;
+    if (r && typeof r === "object") return [r.from, r.to, r.from + "-01", r.to + "-31"];
+    const days = (PRESETS.find(p => p[0] === r) || PRESETS[3])[2];
+    if (!days) return [firstYM, nowYM, "0000", "9999"];
+    const since = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+    return [since.slice(0, 7), nowYM, since, "9999"];
+  };
+  let saveT = 0;
+  const saveRange = () => { clearTimeout(saveT); saveT = setTimeout(() => api("PUT", "/api/settings", { chart_range: chartState.range }), 600); };
   const rc = h(`<div class="chips"></div>`);
-  for (const [k, label] of [["3m", "3 months"], ["1y", "1 year"], ["3y", "3 years"], ["all", "All"]]) {
-    const b = h(`<button class="chip sm ${chartState.range === k ? "on" : ""}">${label}</button>`);
-    b.onclick = () => { chartState.range = k; showCharts(chartState.movement); };
-    rc.append(b);
-  }
+  const drawPresets = () => {
+    rc.innerHTML = "";
+    for (const [k, label] of PRESETS) {
+      const b = h(`<button class="chip sm ${chartState.range === k ? "on" : ""}">${label}</button>`);
+      b.onclick = () => { chartState.range = k; chartState.editing = null; saveRange(); drawPresets(); drawRange(); renderBody(); };
+      rc.append(b);
+    }
+  };
+  const rangeBox = h(`<div></div>`);
+  const drawRange = () => {
+    const [f, t] = bounds();
+    rangeBox.innerHTML = "";
+    const tiles = h(`<div class="tiles two"></div>`);
+    for (const [which, label, ym] of [["from", "From", f], ["to", "To", t]]) {
+      const b = h(`<button type="button" class="tile ${chartState.editing === which ? "on" : ""}"><span>${label}</span><b>${ymLabel(ym)}</b></button>`);
+      b.onclick = () => { chartState.editing = chartState.editing === which ? null : which; drawRange(); };
+      tiles.append(b);
+    }
+    rangeBox.append(tiles);
+    if (!chartState.editing) return;
+    const ym = chartState.editing === "from" ? f : t;
+    const y0 = +firstYM.slice(0, 4), y1 = +nowYM.slice(0, 4), years = range(y0, y1);
+    const mc = makeCol(MONTHS, v => v, +ym.slice(5, 7) - 1, "mon");
+    const yc = makeCol(years, v => v, years.indexOf(Math.min(y1, Math.max(y0, +ym.slice(0, 4)))), "yr");
+    const change = () => {
+      const [cf, ct] = bounds();
+      let nf = cf, nt = ct;
+      const v = `${yc.value()}-${String(mc.idx + 1).padStart(2, "0")}`;
+      if (chartState.editing === "from") { nf = v; if (nt < nf) nt = nf; } else { nt = v; if (nf > nt) nf = nt; }
+      chartState.range = { from: nf, to: nt };
+      saveRange(); drawPresets();
+      tiles.querySelectorAll(".tile b")[0].textContent = ymLabel(nf);
+      tiles.querySelectorAll(".tile b")[1].textContent = ymLabel(nt);
+      renderBody();
+    };
+    mc.onchange = yc.onchange = change;
+    rangeBox.append(wheelRow([mc, yc]));
+  };
+  drawPresets(); drawRange();
+
   const gc = h(`<div class="chips"></div>`);
   for (const [d, label] of GAPS) {
     const b = h(`<button class="chip sm ${chartState.gap === d ? "on" : ""}">${label}</button>`);
     b.onclick = async () => { chartState.gap = d; await api("PUT", "/api/settings", { chart_gap_days: d }); showCharts(chartState.movement); };
     gc.append(b);
   }
-  card.append(h(`<div class="sec-label">Measure</div>`), mc, h(`<div class="sec-label">Time range</div>`), rc,
-    h(`<div class="sec-label">Connect dots within</div>`), gc);
-  const cutoff = { "3m": 91, "1y": 365, "3y": 1096 }[chartState.range];
-  const since = cutoff ? new Date(Date.now() - cutoff * 864e5).toISOString().slice(0, 10) : "0000";
-  const series = data.series.map((s, i) => ({ ...s, color: COLORS[i % COLORS.length], key: JSON.stringify([s.display_name, equip(s), s.options]),
-    pts: s.points.filter(p => p.date >= since && p[chartState.metric] != null) })).filter(s => s.pts.length);
-  if (!series.length) { card.append(h(`<p class="mute">Nothing recorded for this measure in this range.</p>`)); view.append(card); return; }
-  const readout = h(`<div class="small" style="min-height:20px;margin-top:6px">Tap the chart to read a point.</div>`);
-  const visible = (s, i) => chartState.shown.has(s.key) ? chartState.shown.get(s.key) : i < DEFAULT_LINES;
-  card.append(drawChart(series.filter(visible), readout), readout);
-  const leg = h(`<div class="legend"></div>`);
-  series.forEach((s, i) => {
-    const best = Math.max(...s.pts.map(p => p[chartState.metric]));
-    const b = h(`<button class="${visible(s, i) ? "" : "off"}"><span class="sw" style="background:${s.color}"></span><span class="grow">${esc(s.display_name)}<br><span class="mute small">${esc(setupText(s) || "—")}</span></span><span class="mute small" style="text-align:right">${s.pts.length} days<br>best ${num(best)}</span></button>`);
-    b.onclick = () => { chartState.shown.set(s.key, !visible(s, i)); showCharts(chartState.movement); };
-    leg.append(b);
-  });
-  card.append(leg);
-  // setups logged in this range but with nothing for this measure (e.g. old Precor sessions never recorded distance)
-  const missing = data.series.filter(s => s.points.some(p => p.date >= since) && !s.points.some(p => p.date >= since && p[chartState.metric] != null));
-  if (missing.length) {
-    const label = metrics.find(([k]) => k === chartState.metric)[1].replace(/ \(.*\)$/, "").toLowerCase();
-    card.append(h(`<p class="mute small" style="margin:8px 0 0">No ${esc(label)} recorded for: ${missing.map(s => esc([s.display_name, setupText(s)].filter(Boolean).join(" · "))).join("; ")}.</p>`));
-  }
+  const body = h(`<div></div>`);
+  card.append(h(`<div class="sec-label">Measure</div>`), mc, h(`<div class="sec-label">Time range</div>`), rc, rangeBox,
+    h(`<div class="sec-label">Connect dots within</div>`), gc, body);
   view.append(card);
   view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged are shown; tap any setup in the list to show or hide it. Warm-up sets are left out. Dots further apart than "Connect dots within" aren't joined.</p>`));
+
+  function renderBody() {
+    body.innerHTML = "";
+    const [, , since, until] = bounds();
+    const inRange = p => p.date >= since && p.date <= until;
+    const series = data.series.map((s, i) => ({ ...s, color: COLORS[i % COLORS.length], key: JSON.stringify([s.display_name, equip(s), s.options]),
+      pts: s.points.filter(p => inRange(p) && p[chartState.metric] != null) })).filter(s => s.pts.length);
+    if (!series.length) { body.append(h(`<p class="mute">Nothing recorded for this measure in this range.</p>`)); return; }
+    const readout = h(`<div class="small" style="min-height:20px;margin-top:6px">Tap the chart to read a point.</div>`);
+    const visible = (s, i) => chartState.shown.has(s.key) ? chartState.shown.get(s.key) : i < DEFAULT_LINES;
+    body.append(drawChart(series.filter(visible), readout), readout);
+    const leg = h(`<div class="legend"></div>`);
+    series.forEach((s, i) => {
+      const best = Math.max(...s.pts.map(p => p[chartState.metric]));
+      const b = h(`<button class="${visible(s, i) ? "" : "off"}"><span class="sw" style="background:${s.color}"></span><span class="grow">${esc(s.display_name)}<br><span class="mute small">${esc(setupText(s) || "—")}</span></span><span class="mute small" style="text-align:right">${s.pts.length} days<br>best ${num(best)}</span></button>`);
+      b.onclick = () => { chartState.shown.set(s.key, !visible(s, i)); renderBody(); };
+      leg.append(b);
+    });
+    body.append(leg);
+    // setups logged in this range but with nothing for this measure (e.g. old Precor sessions never recorded distance)
+    const missing = data.series.filter(s => s.points.some(inRange) && !s.points.some(p => inRange(p) && p[chartState.metric] != null));
+    if (missing.length) {
+      const label = metrics.find(([k]) => k === chartState.metric)[1].replace(/ \(.*\)$/, "").toLowerCase();
+      body.append(h(`<p class="mute small" style="margin:8px 0 0">No ${esc(label)} recorded for: ${missing.map(s => esc([s.display_name, setupText(s)].filter(Boolean).join(" · "))).join("; ")}.</p>`));
+    }
+  }
+  renderBody();
 }
 
 function drawChart(series, readout) {

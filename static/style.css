@@ -97,3 +97,4 @@ button.trash{padding:10px 14px;display:inline-flex}
 .set{align-items:center}
 .set.todo{opacity:.6;border:1px dashed var(--line)}
 .set.editing{background:var(--acc2);opacity:1}
+.tiles.two{grid-template-columns:1fr 1fr;margin-top:6px}
