@@ -13,6 +13,9 @@ nav#tabs a{flex:1;text-align:center;padding:14px 0;color:var(--mute);text-decora
 nav#tabs a.on{color:var(--acc)}
 button{font:inherit;border:0;border-radius:10px;padding:11px 14px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
 button.ghost{background:transparent;color:var(--acc);padding:8px 10px}
+#sheet-close,#sheet-back{font-size:22px;min-width:44px;min-height:44px}
+button.ghost-big{background:var(--card);color:var(--ink);border:1px solid var(--line);flex:0 0 35%;width:auto}
+.row>button.big.grow{width:auto}
 button.soft{background:var(--acc2);color:var(--acc)}
 button.danger{background:transparent;color:var(--bad)}
 button.big{width:100%;padding:15px;font-size:17px}

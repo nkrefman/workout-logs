@@ -251,8 +251,10 @@ function setSheet(e, w, existing) {
     const warm = !!existing?.warmup;
     form.append(h(`<div class="chips"><button class="chip ${warm ? "on" : ""}" data-warm>Warm-up</button></div>`));
     form.append(h(`<div><label>Notes</label><input data-k="notes" value="${esc(existing?.notes || "")}"></div>`));
-    const save = h(`<button class="big" style="margin-top:14px">${existing ? "Save" : "Add set"}</button>`);
-    form.append(save);
+    const btns = h(`<div class="row" style="margin-top:14px;gap:10px"><button class="big ghost-big" data-cancel>Cancel</button><button class="big grow" data-save>${existing ? "Save" : "Add set"}</button></div>`);
+    const save = btns.querySelector("[data-save]");
+    btns.querySelector("[data-cancel]").onclick = closeSheet;
+    form.append(btns);
     if (existing) {
       const del = h(`<p style="text-align:center"><button class="danger">Delete set</button></p>`);
       del.querySelector("button").onclick = async () => { await api("DELETE", `/api/set/${existing.id}`); closeSheet(); showWorkout(w.id, w.date === today()); };
