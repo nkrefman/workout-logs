@@ -211,13 +211,43 @@ async function moveHistory(cur, w) {
 }
 
 // ------------------------------------------------------------ set entry
-function stepper(label, value, step, attrs = "") {
-  return `<div><label>${label}</label><div class="step"><button type="button" data-d="-${step}">−</button><input type="number" inputmode="decimal" ${attrs} value="${esc(value)}"><button type="button" data-d="${step}">+</button></div></div>`;
+// Spinning wheels (native momentum scrolling with snap): flick to spin, tap to stop, drag slowly for fine moves.
+// A hidden input holds the value; it keeps the original value until a wheel is actually moved.
+const FRACS = [0, 0.25, 0.5, 0.75];
+const IT = 40; // px per wheel item
+function wheelCol(vals, fmt, cls = "") {
+  return `<div class="wheel ${cls}"><div class="pad"></div>${vals.map(v => `<div class="it" data-v="${v}">${fmt(v)}</div>`).join("")}<div class="pad"></div></div>`;
 }
-function wireSteppers(el) {
-  el.querySelectorAll(".step").forEach(st => {
-    const inp = st.querySelector("input");
-    st.querySelectorAll("button").forEach(b => b.onclick = () => { inp.value = num(Math.max(0, (Number(inp.value) || 0) + Number(b.dataset.d))); });
+function wheel(label, value, key, { max = 100, step = 1, frac = false } = {}) {
+  const ints = []; for (let v = 0; v <= max; v += step) ints.push(v);
+  return `<div><label>${label}</label><div class="wheels" data-wheel data-step="${step}" data-frac="${frac ? 1 : 0}">
+    <input type="hidden" data-k="${key}" value="${esc(value)}">
+    ${wheelCol(ints, v => v, "int")}${frac ? wheelCol(FRACS, v => v ? String(v).slice(1) : ".0", "frac") : ""}</div></div>`;
+}
+function wireWheels(el) {
+  el.querySelectorAll("[data-wheel]").forEach(box => {
+    const inp = box.querySelector("input"), cols = [...box.querySelectorAll(".wheel")];
+    const step = Number(box.dataset.step), frac = box.dataset.frac === "1";
+    const v0 = Number(inp.value) || 0;
+    let whole = frac ? Math.floor(v0) : Math.round(v0 / step) * step, part = 0;
+    if (frac) { part = Math.round((v0 - whole) * 4) / 4; if (part >= 1) { whole += 1; part = 0; } }
+    const idx = c => Math.max(0, Math.min(c.querySelectorAll(".it").length - 1, Math.round(c.scrollTop / IT)));
+    const mark = c => { const i = idx(c); c.querySelectorAll(".it").forEach((it, j) => it.classList.toggle("on", j === i)); return Number(c.querySelectorAll(".it")[i].dataset.v); };
+    let ready = false;
+    const read = () => { const a = mark(cols[0]), b = frac ? mark(cols[1]) : 0; if (ready) inp.value = num(a + b); };
+    cols.forEach(c => {
+      let raf = 0;
+      c.addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; read(); }); }, { passive: true });
+      c.addEventListener("click", ev => { const it = ev.target.closest(".it"); if (it) c.scrollTo({ top: [...c.querySelectorAll(".it")].indexOf(it) * IT, behavior: "smooth" }); });
+    });
+    // position after the sheet is laid out; mark the wheels as live only once the user touches them
+    requestAnimationFrame(() => {
+      cols[0].scrollTop = Math.round(whole / step) * IT;
+      if (frac) cols[1].scrollTop = FRACS.indexOf(part) * IT;
+      read();
+      const go = () => { ready = true; };
+      cols.forEach(c => ["pointerdown", "touchstart", "wheel", "keydown"].forEach(t => c.addEventListener(t, go, { passive: true })));
+    });
   });
 }
 
@@ -248,9 +278,9 @@ function setSheet(e, w, existing) {
         <div><label>Steps/min</label><input data-k="spm" type="number" inputmode="numeric" value="${esc(existing ? existing.spm ?? "" : "")}"></div>
         <div><label>Speed (mph)</label><input data-k="speed_mph" type="number" inputmode="decimal" value="${esc(existing ? num(existing.speed_mph) : "")}"></div></div>`));
     } else if (kind === "timed") {
-      form.append(h(`<div class="fields">${stepper("Seconds", prev.duration_s ?? 30, 5, 'data-k="duration_s"')}${stepper("Added weight (lb)", num(prev.weight_lb), 5, 'data-k="weight"')}</div>`));
+      form.append(h(`<div class="fields">${wheel("Seconds", prev.duration_s ?? 30, "duration_s", { max: 600, step: 5 })}${wheel("Added weight (lb)", num(prev.weight_lb) || 0, "weight", { max: 300, frac: true })}</div>`));
     } else {
-      form.append(h(`<div class="fields">${stepper(`Weight`, num(wval()), 5, 'data-k="weight"')}${stepper("Reps", prev.reps ?? 10, 1, 'data-k="reps"')}</div>`));
+      form.append(h(`<div class="fields">${wheel("Weight", num(wval()) || 0, "weight", { max: 1000, frac: true })}${wheel("Reps", prev.reps ?? 10, "reps", { max: 100 })}</div>`));
       const u = h(`<div class="row" style="margin-top:6px"><span class="mute small grow">Unit</span><div class="chips"><button class="chip" data-u="lb">lb</button><button class="chip" data-u="kg">kg (this set only)</button></div></div>`);
       const drawU = () => u.querySelectorAll("[data-u]").forEach(b => b.classList.toggle("on", b.dataset.u === unit));
       u.querySelectorAll("[data-u]").forEach(b => b.onclick = () => { unit = b.dataset.u; drawU(); });
@@ -268,7 +298,7 @@ function setSheet(e, w, existing) {
       del.querySelector("button").onclick = async () => { if (!confirm("Delete this set?")) return; await api("DELETE", `/api/set/${existing.id}`); closeSheet(); showWorkout(w.id, w.date === today()); };
       form.append(del);
     }
-    wireSteppers(form);
+    requestAnimationFrame(() => wireWheels(form));
     const wb = form.querySelector("[data-warm]"); wb.onclick = () => wb.classList.toggle("on");
     save.onclick = async () => {
       const v = k => form.querySelector(`[data-k="${k}"]`)?.value ?? "";
