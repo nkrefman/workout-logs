@@ -117,3 +117,6 @@ button.trash{padding:10px 14px;display:inline-flex}
 .pill{display:inline-block;font-size:12px;font-weight:600;padding:0 7px;border-radius:999px;margin-left:6px;background:var(--acc2);color:var(--acc)}
 .pill.late{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
 .goalrow{gap:10px;padding:7px 0;border-top:1px solid var(--line)}.goalrow:first-child{border-top:0}.goalrow select{width:auto}
+.gbtn{display:flex;flex-direction:column;align-items:center;gap:3px}.gbtn .pill{margin:0}
+.pick button.waslast{box-shadow:inset 3px 0 0 var(--acc)}
+.gbtn.isdue{box-shadow:inset 0 0 0 2px var(--acc)}.gbtn.isdue.late{box-shadow:inset 0 0 0 2px var(--bad)}

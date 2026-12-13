@@ -178,13 +178,17 @@ def due(q=None):
         gaps = sorted((b - a).days for a, b in zip(ds, ds[1:]) if (b - a).days < 30)
         typical = gaps[len(gaps) // 2] if len(gaps) >= 3 else None
         goal = goals.get(g["name"], typical or 0)
-        last_moves = []
+        last_moves, last_ids = [], []
         if dates:
-            last_moves = [r["display_name"] for r in rows("""SELECT DISTINCT x.display_name FROM workout w JOIN entry e ON e.workout_id = w.id
+            # moves done for this group last time (any group's moves counted as "also" don't belong here)
+            last = rows("""SELECT x.display_name, x.movement_id FROM workout w JOIN entry e ON e.workout_id = w.id
                      JOIN exercise x ON x.id = e.exercise_id JOIN movement m ON m.id = x.movement_id
-                     WHERE m.muscle_group_id = ? AND w.date = ? ORDER BY e.seq""", (g["id"], dates[-1]))]
+                     WHERE m.muscle_group_id = ? AND w.date = ? ORDER BY e.seq""", (g["id"], dates[-1]))
+            last_moves = list(dict.fromkeys(r["display_name"] for r in last))
+            last_ids = list(dict.fromkeys(r["movement_id"] for r in last))
         out.append({"group_id": g["id"], "group": g["name"], "last": dates[-1] if dates else None, "typical": typical,
-                    "goal": goal, "goal_set": g["name"] in goals, "last_moves": last_moves})
+                    "goal": goal, "goal_set": g["name"] in goals, "last_moves": last_moves,
+                    "last_movement_ids": last_ids})
     return out
 
 

@@ -542,12 +542,16 @@ function setSheet(e, w, existing) {
 }
 
 // ------------------------------------------------------------ add a move
-function addMove(w) {
+async function addMove(w) {
+  const due = Object.fromEntries((await get("/api/due")).map(d => [d.group_id, d]));
   openSheet("Add move", body => {
     body.append(h(`<h2>Muscle group</h2>`));
     const g = h(`<div class="grid"></div>`);
     for (const gr of META.groups) {
-      const b = h(`<button>${esc(gr.name)}</button>`);
+      // mark groups at or past their goal (not counting today's workout), like the Due card
+      const st = due[gr.id] && dueStatus(due[gr.id], w.date);
+      const tag = st && st.since > 0 && st.left <= 0 ? `<span class="pill ${st.left < 0 ? "late" : ""}">${st.left < 0 ? `${-st.left}d overdue` : "due"}</span>` : "";
+      const b = h(`<button class="gbtn ${tag ? (st.left < 0 ? "isdue late" : "isdue") : ""}">${bodyIcon(gr.name, 22)}<span>${esc(gr.name)}</span>${tag}</button>`);
       b.onclick = () => pushSheet(gr.name, b2 => pickMovement(b2, gr, w));
       g.append(b);
     }
@@ -555,13 +559,17 @@ function addMove(w) {
   });
 }
 
-function pickMovement(body, gr, w) {
+async function pickMovement(body, gr, w) {
+  const d = (await get("/api/due")).find(x => x.group_id === gr.id);
+  const lastIds = new Set(d?.last_movement_ids || []);
+  const lastDate = d?.last;
   const main = META.movements.filter(m => m.muscle_group_id === gr.id && !m.hidden);
   const sec = META.movements.filter(m => m.muscle_group_id !== gr.id && !m.hidden && m.secondary_groups.includes(gr.name));
   const sort = a => a.sort((x, y) => (y.last || "").localeCompare(x.last || "") || y.times - x.times);
   const list = h(`<div class="pick"></div>`);
   const add = (m, note) => {
-    const b = h(`<button><span>${esc(m.name)}${note ? ` <small>${note}</small>` : ""}</span><small>${m.last ? nice(m.last) : "never"}</small></button>`);
+    const wasLast = lastIds.has(m.id);   // done for this group the last time it was worked
+    const b = h(`<button class="${wasLast ? "waslast" : ""}"><span>${esc(m.name)}${note ? ` <small>${note}</small>` : ""}${wasLast ? ` <span class="pill">last time</span>` : ""}</span><small>${m.last ? nice(m.last) : "never"}</small></button>`);
     b.onclick = () => pushSheet(m.name, b2 => pickCombo(b2, m, w));
     list.append(b);
   };
