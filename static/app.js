@@ -223,12 +223,20 @@ function wireSteppers(el) {
 
 function setSheet(e, w, existing) {
   const kind = kindOf(e);
-  const prev = existing || e.sets[e.sets.length - 1] || (e.lastTime?.same?.sets || []).find(s => !s.warmup) || {};
+  // a new set starts from the same set number last time (GymBook style), else this session's last set
+  const n = existing ? e.sets.indexOf(existing) : e.sets.length;
+  const recent = e.lastTime?.recent || [];
+  const ref = existing ? null : recent[0]?.sets[n];
+  const prev = existing || ref || e.sets[e.sets.length - 1] || (e.lastTime?.same?.sets || []).find(s => !s.warmup) || {};
   openSheet(existing ? `Edit set` : `${e.display_name} · set ${e.sets.length + 1}`, body => {
     let unit = existing?.entered_unit || "lb";
     const wval = () => existing ? (unit === "kg" ? existing.entered_weight : existing.weight_lb) : prev.weight_lb;
     const form = h(`<div></div>`);
     form.append(h(`<div class="desc">${esc(e.display_name)} ${moveTags(e)}</div>`));
+    if (recent.length && n >= 0) {
+      const lines = recent.map(r => { const x = r.sets[n]; return `<div class="row"><span class="mute grow">${nice(r.date)}</span><span>${x ? setText(x, kind) + (x.warmup ? ' <span class="w">w</span>' : "") : '<span class="mute">—</span>'}</span></div>`; }).join("");
+      form.append(h(`<div class="card small prior"><div class="mute small" style="margin-bottom:4px">Set ${n + 1}, last ${recent.length === 1 ? "time" : recent.length + " times"}</div>${lines}</div>`));
+    }
     if (kind === "cardio") {
       form.append(h(`<div class="fields">
         <div><label>Minutes</label><input data-k="duration_min" type="number" inputmode="decimal" value="${esc(mins(prev.duration_s))}"></div>
@@ -248,7 +256,7 @@ function setSheet(e, w, existing) {
       u.querySelectorAll("[data-u]").forEach(b => b.onclick = () => { unit = b.dataset.u; drawU(); });
       drawU(); form.append(u);
     }
-    const warm = !!existing?.warmup;
+    const warm = existing ? !!existing.warmup : !!ref?.warmup;
     form.append(h(`<div class="chips"><button class="chip ${warm ? "on" : ""}" data-warm>Warm-up</button></div>`));
     form.append(h(`<div><label>Notes</label><input data-k="notes" value="${esc(existing?.notes || "")}"></div>`));
     const btns = h(`<div class="row" style="margin-top:14px;gap:10px"><button class="big ghost-big" data-cancel>Cancel</button><button class="big grow" data-save>${existing ? "Save" : "Add set"}</button></div>`);
@@ -256,8 +264,8 @@ function setSheet(e, w, existing) {
     btns.querySelector("[data-cancel]").onclick = closeSheet;
     form.append(btns);
     if (existing) {
-      const del = h(`<p style="text-align:center"><button class="danger">Delete set</button></p>`);
-      del.querySelector("button").onclick = async () => { await api("DELETE", `/api/set/${existing.id}`); closeSheet(); showWorkout(w.id, w.date === today()); };
+      const del = h(`<p style="text-align:center"><button class="danger trash" aria-label="Delete set"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button></p>`);
+      del.querySelector("button").onclick = async () => { if (!confirm("Delete this set?")) return; await api("DELETE", `/api/set/${existing.id}`); closeSheet(); showWorkout(w.id, w.date === today()); };
       form.append(del);
     }
     wireSteppers(form);

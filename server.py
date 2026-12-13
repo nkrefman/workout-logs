@@ -130,12 +130,17 @@ def last_time(q):
     """Most recent earlier entry with the same exercise + equipment + options, and the most recent with any equipment."""
     xid = int(q["exercise_id"])
     before = q.get("before_workout") or 0
+    # only sessions on or before this workout's date, so editing an old workout compares with what came before it
+    w = one("SELECT date FROM workout WHERE id = ?", (before,)) if before else None
+    upto = w["date"] if w else "9999-12-31"
     same = entry_rows("""e.exercise_id = ? AND e.implement = ? AND e.brand = ? AND e.model = ? AND e.options = ?
-                         AND e.workout_id != ? ORDER BY w.date DESC, e.id DESC LIMIT 1""",
+                         AND e.workout_id != ? AND w.date <= ? ORDER BY w.date DESC, e.id DESC LIMIT 3""",
                       (xid, q.get("implement", ""), q.get("brand", ""), q.get("model", ""),
-                       db.canon_options(q.get("options") or "{}"), before))
-    any_ = entry_rows("e.exercise_id = ? AND e.workout_id != ? ORDER BY w.date DESC, e.id DESC LIMIT 1", (xid, before))
-    return {"same": same[0] if same else None, "any": any_[0] if any_ else None}
+                       db.canon_options(q.get("options") or "{}"), before, upto))
+    any_ = entry_rows("e.exercise_id = ? AND e.workout_id != ? AND w.date <= ? ORDER BY w.date DESC, e.id DESC LIMIT 1",
+                      (xid, before, upto))
+    # recent: the last 3 sessions with this exact setup (newest first), for set-by-set prefill and comparison
+    return {"same": same[0] if same else None, "recent": same, "any": any_[0] if any_ else None}
 
 
 def move_history(q):
