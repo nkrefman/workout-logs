@@ -692,7 +692,7 @@ async function showHistory() {
 }
 
 // ------------------------------------------------------------ charts
-const COLORS = ["#84cc16", "#f97316", "#38bdf8", "#d946ef", "#eab308", "#f43f5e", "#14b8a6", "#8b5cf6", "#94a3b8", "#fb7185"];   // lime first, to match the accent
+const COLORS = ["#f97316", "#38bdf8", "#84cc16", "#d946ef", "#eab308", "#f43f5e", "#14b8a6", "#8b5cf6", "#94a3b8", "#fb7185"];   // orange first, to match the accent
 const METRICS = {
   strength: [["est_1rm", "Est. 1-rep max (lb)"], ["top_weight", "Heaviest set (lb)"], ["volume", "Volume (lb × reps)"], ["reps", "Total reps"]],
   cardio: [["duration_min", "Minutes"], ["resistance", "Resistance level"], ["distance_mi", "Distance (mi)"], ["mph", "Speed (mph)"], ["calories", "Calories"]],
