@@ -192,6 +192,15 @@ def due(q=None):
     return out
 
 
+def recent_counts(q=None):
+    """Movement id -> number of days it was done (with a real set) in the last 6 months."""
+    since = (datetime.date.today() - datetime.timedelta(days=183)).isoformat()
+    return {r["movement_id"]: r["n"] for r in rows("""SELECT x.movement_id, count(DISTINCT w.date) AS n FROM workout w
+                 JOIN entry e ON e.workout_id = w.id JOIN exercise x ON x.id = e.exercise_id
+                 WHERE w.date >= ? AND EXISTS (SELECT 1 FROM sets s WHERE s.entry_id = e.id AND NOT s.warmup)
+                 GROUP BY 1""", (since,))}
+
+
 def last_time(q):
     """Most recent earlier entry with the same exercise + equipment + options, and the most recent with any equipment."""
     xid = int(q["exercise_id"])
@@ -451,7 +460,7 @@ class Handler(BaseHTTPRequestHandler):
             routes = {"/api/meta": meta, "/api/workouts": lambda: workouts(q.get("before"), int(q.get("limit", 30))),
                       "/api/last": lambda: last_time(q), "/api/history": lambda: history(q), "/api/group-history": lambda: group_history(q),
                       "/api/combos": lambda: combos(q), "/api/settings": load_settings,
-                      "/api/move-history": lambda: move_history(q), "/api/due": due}
+                      "/api/move-history": lambda: move_history(q), "/api/due": due, "/api/recent-counts": recent_counts}
             if p.startswith("/api/workout/"):
                 return self.api(lambda: workout(int(p.rsplit("/", 1)[1])))
             if p in routes:

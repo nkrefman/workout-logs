@@ -559,8 +559,11 @@ async function addMove(w) {
   });
 }
 
+// how often in the last 6 months, so neglected moves stand out
+const countText = n => n ? `<span class="${n === 1 ? "few" : ""}">${n}× in 6 mo</span>` : `<span class="none">not in 6 mo</span>`;
 async function pickMovement(body, gr, w) {
-  const d = (await get("/api/due")).find(x => x.group_id === gr.id);
+  const [dueAll, counts] = await Promise.all([get("/api/due"), get("/api/recent-counts")]);
+  const d = dueAll.find(x => x.group_id === gr.id);
   const lastIds = new Set(d?.last_movement_ids || []);
   const lastDate = d?.last;
   const main = META.movements.filter(m => m.muscle_group_id === gr.id && !m.hidden);
@@ -569,7 +572,7 @@ async function pickMovement(body, gr, w) {
   const list = h(`<div class="pick"></div>`);
   const add = (m, note) => {
     const wasLast = lastIds.has(m.id);   // done for this group the last time it was worked
-    const b = h(`<button class="${wasLast ? "waslast" : ""}"><span>${esc(m.name)}${note ? ` <small>${note}</small>` : ""}${wasLast ? ` <span class="pill">last time</span>` : ""}</span><small>${m.last ? nice(m.last) : "never"}</small></button>`);
+    const b = h(`<button class="${wasLast ? "waslast" : ""}"><span>${esc(m.name)}${note ? ` <small>${note}</small>` : ""}${wasLast ? ` <span class="pill">last time</span>` : ""}</span><small class="mcount">${m.last ? nice(m.last) : "never"}<br>${countText(counts[m.id] || 0)}</small></button>`);
     b.onclick = () => pushSheet(m.name, b2 => pickCombo(b2, m, w));
     list.append(b);
   };
