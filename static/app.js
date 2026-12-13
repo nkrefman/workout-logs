@@ -245,11 +245,12 @@ async function showWorkout(id, isToday) {
   view.append(del);
 }
 
-// past sessions: a small rising line chart (a clock-with-arrow read as "reload")
-const HIST_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16"/><path d="M7.5 15l3.5-4 3 2.5 5-6"/><circle cx="7.5" cy="15" r=".6" fill="currentColor"/><circle cx="11" cy="11" r=".6" fill="currentColor"/><circle cx="14" cy="13.5" r=".6" fill="currentColor"/><circle cx="19" cy="7.5" r=".6" fill="currentColor"/></svg>`;
+// calendar → this move's past sessions; line chart → straight to its chart
+const HIST_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M7.5 13.5h2M11 13.5h2M14.5 13.5h2M7.5 17h2M11 17h2"/></svg>`;
+const CHART_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16"/><path d="M7.5 15l3.5-4 3 2.5 5-6"/></svg>`;
 function moveCard(e, w) {
   const kind = kindOf(e);
-  const card = h(`<div class="card move"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="iconbtn hist" aria-label="${esc(e.display_name)} history" title="History">${HIST_ICON}</button><button class="soft addset">+ Set</button></div>
+  const card = h(`<div class="card move"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="iconbtn hist" aria-label="${esc(e.display_name)} history" title="History">${HIST_ICON}</button><button class="iconbtn chart" aria-label="${esc(e.display_name)} chart" title="Chart">${CHART_ICON}</button><button class="soft addset">+ Set</button></div>
     <div>${groupBadge(e)}${e.badges?.length ? ` <span class="bdgs">${badgeHtml(e.badges)}</span>` : ""}</div><div>${moveTags(e)}</div><div class="sets"></div><div class="last"></div></div>`);
   e._card = card;
   const sets = card.querySelector(".sets");
@@ -260,6 +261,7 @@ function moveCard(e, w) {
   });
   card.querySelector(".addset").onclick = () => setSheet(e, w);
   card.querySelector(".hist").onclick = () => moveHistory(e, w);
+  card.querySelector(".chart").onclick = () => { location.hash = `#/charts/${e.movement_id}`; };
   const q = new URLSearchParams({ exercise_id: e.exercise_id, implement: e.implement, brand: e.brand, model: e.model, options: JSON.stringify(e.options), before_workout: w.id });
   get(`/api/last?${q}`).then(r => {
     e.lastTime = r;
