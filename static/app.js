@@ -595,26 +595,29 @@ async function showCharts(mid) {
   view.innerHTML = "";
   if (mid) { chartState.movement = +mid; chartState.group = movement(+mid).muscle_group_id; }
   if (chartState.gap == null) { const st = await get("/api/settings"); chartState.gap = st.chart_gap_days; chartState.range = st.chart_range; }
-  view.append(h(`<div class="sec-label">Muscle group</div>`));
+  const pick = h(`<div></div>`);   // group and move pickers: below the chart once a move is chosen
+  pick.append(h(`<div class="sec-label">Muscle group</div>`));
   const gchips = h(`<div class="chips"></div>`);
   for (const g of META.groups) {
     const b = h(`<button class="chip ${chartState.group === g.id ? "on" : ""}">${esc(g.name)}</button>`);
     b.onclick = () => { chartState.group = g.id; chartState.movement = null; showCharts(); };
     gchips.append(b);
   }
-  view.append(gchips);
-  if (!chartState.group) { view.append(h(`<p class="mute">Pick a muscle group.</p>`)); return; }
+  pick.append(gchips);
+  if (!chartState.group) { view.append(pick, h(`<p class="mute">Pick a muscle group.</p>`)); return; }
   const ms = META.movements.filter(m => m.muscle_group_id === chartState.group && m.times).sort((a, b) => b.times - a.times);
-  view.append(h(`<div class="sec-label">Move</div>`));
+  pick.append(h(`<div class="sec-label">Move</div>`));
   const mchips = h(`<div class="chips"></div>`);
   for (const m of ms) {
     const b = h(`<button class="chip ${chartState.movement === m.id ? "on" : ""}">${esc(m.name)}</button>`);
     b.onclick = () => { location.hash = `#/charts/${m.id}`; };
     mchips.append(b);
   }
-  view.append(mchips);
-  if (!chartState.movement) return;
-  view.append(h(`<hr class="divider">`));
+  pick.append(mchips);
+  if (!chartState.movement) { view.append(pick); return; }
+  // page title: the chosen move, with its muscle group beside it
+  $("#title").textContent = movement(chartState.movement).name;
+  $("#sub").textContent = META.groups.find(g => g.id === chartState.group)?.name || "";
   const data = await get(`/api/history?movement_id=${chartState.movement}`);
   const kind = data.movement.kind;
   const metrics = METRICS[kind];
@@ -690,9 +693,11 @@ async function showCharts(mid) {
     gc.append(b);
   }
   const body = h(`<div></div>`);
+  // chart first, then the options that change it, then the group/move pickers
   card.append(h(`<div class="sec-label">Measure</div>`), mc, h(`<div class="sec-label">Time range</div>`), rc, rangeBox,
-    h(`<div class="sec-label">Connect dots within</div>`), gc, body);
-  view.append(card);
+    h(`<div class="sec-label">Connect dots within</div>`), gc);
+  view.append(h(`<div class="card"></div>`), card, h(`<hr class="divider">`), pick);
+  view.firstElementChild.append(body);
   view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged are shown; tap any setup in the list to show or hide it. Warm-up sets are left out. Dots further apart than "Connect dots within" aren't joined.</p>`));
 
   function renderBody() {
