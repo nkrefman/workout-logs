@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from workout_logs import db  # noqa: E402
+from workout_logs import badges  # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8201
 MESH = ipaddress.ip_network("100.64.0.0/10")
@@ -120,6 +121,12 @@ def workout(wid):
         w["entries"] = entry_rows("e.workout_id = ? ORDER BY e.seq, e.id", (wid,))
         w["groups"] = group_names([wid]).get(wid, [])
         w["title"] = " + ".join(w["groups"])
+        b = badges.get(CON)
+        w["badges"] = b["workouts"].get(wid, [])
+        for e in w["entries"]:
+            e["badges"] = b["entries"].get(e["id"], [])
+            for st in e["sets"]:
+                st["badges"] = b["sets"].get(st["id"], [])
     return w
 
 
@@ -135,11 +142,21 @@ def workouts(before=None, limit=30):
                       JOIN muscle_group g ON g.id = m.muscle_group_id
                       WHERE e.workout_id IN ({','.join('?' * len(ids))}) ORDER BY e.seq""", ids)
         gn = group_names(ids)
+        b = badges.get(CON)
+        set_ids, entry_ids = {}, {}
+        for wid, eid, sid in CON.execute(f"""SELECT e.workout_id, e.id, s.id FROM entry e LEFT JOIN sets s ON s.entry_id = e.id
+                                             WHERE e.workout_id IN ({','.join('?' * len(ids))})""", ids).fetchall():
+            entry_ids.setdefault(wid, set()).add(eid)
+            if sid:
+                set_ids.setdefault(wid, []).append(sid)
         for w in ws:
             mine = [e for e in es if e["workout_id"] == w["id"]]
             w["groups"] = gn.get(w["id"], [])
             w["title"] = " + ".join(w["groups"])
             w["names"] = list(dict.fromkeys(e["display_name"] for e in mine))
+            w["badges"] = b["workouts"].get(w["id"], [])
+            w["records"] = sum(len(b["sets"].get(sid, [])) for sid in set_ids.get(w["id"], [])) + \
+                sum(len(b["entries"].get(eid, [])) for eid in entry_ids.get(w["id"], []))
             w["items"] = [{"name": n, "grp": g} for n, g in dict.fromkeys((e["display_name"], e["grp"]) for e in mine)]
     return ws
 

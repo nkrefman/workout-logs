@@ -105,3 +105,8 @@ button.trash{padding:10px 14px;display:inline-flex}
 .gbadge{display:inline-flex;align-items:center;gap:5px;font-size:14px;margin:4px 0 2px}
 .mlist{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;margin-top:4px}.mlist span{display:inline-flex;align-items:center;gap:3px}
 .chip.gchip{display:inline-flex;align-items:center;gap:4px}
+/* badges */
+.bdgs{display:inline}.card > .bdgs{display:block;margin-top:6px}
+.bdg{display:inline-block;font-size:12px;font-weight:600;line-height:1.5;padding:0 7px;margin:2px 4px 0 0;border-radius:999px;cursor:pointer;
+  background:color-mix(in srgb,#e9b949 20%,transparent);color:#9a6b00;white-space:nowrap}
+@media (prefers-color-scheme:dark){.bdg{color:#f2cf6b}}

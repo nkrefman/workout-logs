@@ -20,7 +20,17 @@ function nice(date) {
   const d = new Date(date + "T12:00");
   return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: date.slice(0, 4) === today().slice(0, 4) ? undefined : "numeric" });
 }
-function toast(msg) { const t = h(`<div class="toast">${esc(msg)}</div>`); document.body.append(t); setTimeout(() => t.remove(), 1800); }
+function toast(msg, ms = 1800) { const t = h(`<div class="toast">${esc(msg)}</div>`); document.body.append(t); setTimeout(() => t.remove(), ms); }
+// ------------------------------------------------------------ badges (worked out on the server, see workout_logs/badges.py)
+const BADGE_ICON = { heaviest: "🏆", rep_pr: "💪", volume_pr: "📈", longest: "⏱️", farthest: "📏", fastest: "⚡",
+  nth: "🎯", nth_workout: "🎉", streak: "🔥", comeback: "👋" };
+const badgeHtml = bs => (bs || []).map(b => `<span class="bdg bdg-${b.k}" data-detail="${esc(b.detail ? `${b.label}: ${b.detail}` : b.label)}">${BADGE_ICON[b.k] || "🏅"} ${esc(b.label)}</span>`).join("");
+// tapping a badge says what it was for (and doesn't open the set or the workout underneath)
+document.addEventListener("click", ev => {
+  const b = ev.target.closest(".bdg"); if (!b) return;
+  ev.stopPropagation(); ev.preventDefault(); toast(b.dataset.detail, 3000);
+}, true);
+const seenBadges = {};   // workout id -> badge keys shown last time, to cheer when logging a set earns a new one
 function equip(e) { return e.implement || [e.brand, e.model].filter(Boolean).join(" ") || ""; }
 function optTags(o) { return Object.entries(o || {}).map(([k, v]) => `<span class="tag">${esc(v === "yes" ? (META.vocab[k]?.label || k) : v)}</span>`).join(""); }
 function setupText(e) { return [equip(e), ...Object.entries(e.options || {}).map(([k, v]) => v === "yes" ? (META.vocab[k]?.label || k) : v)].filter(Boolean).join(" · "); }
@@ -164,7 +174,7 @@ function workoutList(ws) {
   const box = h(`<div class="list"></div>`);
   for (const w of ws) {
     box.append(h(`<a class="card" href="#/workout/${w.id}"><div class="wtitle">${esc(w.title || "No moves yet")}</div>
-      <div class="row small mute"><span class="grow">${esc(nice(w.date))}</span><span>${w.moves} moves · ${w.sets} sets</span></div>${w.notes ? `<div class="small mute note">${esc(w.notes)}</div>` : ""}<div class="mlist">${(w.items || []).slice(0, 8).map(x => `<span>${bodyIcon(x.grp, 16)}${esc(x.name)}</span>`).join("")}${(w.items || []).length > 8 ? `<span class="mute">+${w.items.length - 8} more</span>` : ""}</div></a>`));
+      <div class="row small mute"><span class="grow">${esc(nice(w.date))}</span><span>${w.moves} moves · ${w.sets} sets</span></div>${w.badges?.length || w.records ? `<div class="bdgs">${badgeHtml(w.badges)}${w.records ? `<span class="bdg bdg-rec" data-detail="${w.records} new record${w.records > 1 ? "s" : ""} or milestone${w.records > 1 ? "s" : ""} on moves in this workout">🏅 ${w.records} record${w.records > 1 ? "s" : ""}</span>` : ""}</div>` : ""}${w.notes ? `<div class="small mute note">${esc(w.notes)}</div>` : ""}<div class="mlist">${(w.items || []).slice(0, 8).map(x => `<span>${bodyIcon(x.grp, 16)}${esc(x.name)}</span>`).join("")}${(w.items || []).length > 8 ? `<span class="mute">+${w.items.length - 8} more</span>` : ""}</div></a>`));
   }
   return box;
 }
@@ -172,10 +182,15 @@ function workoutList(ws) {
 // ------------------------------------------------------------ one workout
 async function showWorkout(id, isToday) {
   const w = await get(`/api/workout/${id}`);
+  const keys = [...w.badges.map(b => [`w:${b.k}`, b]), ...w.entries.flatMap(e => [...e.badges.map(b => [`e${e.id}:${b.k}`, b]),
+    ...e.sets.flatMap(st => st.badges.map(b => [`s${st.id}:${b.k}`, b]))])];
+  const fresh = seenBadges[id] ? keys.filter(([k]) => !seenBadges[id].has(k)) : [];
+  seenBadges[id] = new Set(keys.map(([k]) => k));
+  if (fresh.length) toast(`${BADGE_ICON[fresh[0][1].k] || "🏅"} ${fresh[0][1].label}! ${fresh[0][1].detail}`, 3500);
   $("#title").textContent = isToday ? "Today" : nice(w.date);
   $("#sub").textContent = "";   // the title (main muscle groups of the moves logged) is in the card below, where it can wrap
   view.innerHTML = "";
-  const head = h(`<div class="card"><div class="row"><b class="grow">${esc(w.title || "No moves yet")}</b><input type="date" style="width:auto" value="${w.date}"></div>
+  const head = h(`<div class="card"><div class="row"><b class="grow">${esc(w.title || "No moves yet")}</b><input type="date" style="width:auto" value="${w.date}"></div>${w.badges.length ? `<div class="bdgs">${badgeHtml(w.badges)}</div>` : ""}
     <textarea rows="2" placeholder="Notes for this workout" style="margin-top:8px">${esc(w.notes || "")}</textarea></div>`);
   const dateIn = head.querySelector("input"), notesIn = head.querySelector("textarea");
   notesIn.onchange = () => api("PUT", `/api/workout/${id}`, { notes: notesIn.value }).then(() => toast("Notes saved"));
@@ -196,11 +211,11 @@ async function showWorkout(id, isToday) {
 function moveCard(e, w) {
   const kind = kindOf(e);
   const card = h(`<div class="card move"><div class="row"><h3 class="grow"><a href="javascript:void 0" class="hist">${esc(e.display_name)} <span class="mute small">history ›</span></a></h3><button class="soft">+ Set</button></div>
-    <div>${groupBadge(e)}</div><div>${moveTags(e)}</div><div class="sets"></div><div class="last"></div></div>`);
+    <div>${groupBadge(e)}${e.badges?.length ? ` <span class="bdgs">${badgeHtml(e.badges)}</span>` : ""}</div><div>${moveTags(e)}</div><div class="sets"></div><div class="last"></div></div>`);
   e._card = card;
   const sets = card.querySelector(".sets");
   e.sets.forEach((s, i) => {
-    const row = h(`<div class="set"><span class="n">${i + 1}</span><span class="grow">${setText(s, kind)}${s.warmup ? ' <span class="w">warm-up</span>' : ""}</span><span class="prior"></span></div>`);
+    const row = h(`<div class="set"><span class="n">${i + 1}</span><span class="grow">${setText(s, kind)}${s.warmup ? ' <span class="w">warm-up</span>' : ""}${s.badges?.length ? `<br>${badgeHtml(s.badges)}` : ""}</span><span class="prior"></span></div>`);
     row.onclick = () => setSheet(e, w, s);
     sets.append(row);
   });
