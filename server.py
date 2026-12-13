@@ -304,6 +304,17 @@ def group_history(q):
 
 
 # ---------------------------------------------------------------- writes
+def check_warmup(entry_id, set_id, warm):
+    """Warm-ups only at the start of a move: a set can be a warm-up only if every set before it is one,
+    and can stop being one only if no warm-up comes after it. set_id None = a new set added at the end."""
+    sets = rows("SELECT id, warmup FROM sets WHERE entry_id = ? ORDER BY seq, id", (entry_id,))
+    i = len(sets) if set_id is None else next(k for k, x in enumerate(sets) if x["id"] == set_id)
+    if warm and any(not x["warmup"] for x in sets[:i]):
+        raise ValueError("only the first sets of a move can be warm-ups")
+    if not warm and any(x["warmup"] for x in sets[i + 1:]):
+        raise ValueError("a later set is still a warm-up; un-mark that one first")
+
+
 def clean_set(body):
     s = {k: body.get(k) for k in SET_FIELDS if k in body}
     for k in ("weight_lb", "entered_weight", "distance_mi", "resistance", "incline", "calories", "speed_mph"):
@@ -348,6 +359,8 @@ def post(path, body):
     if path == "/api/set":
         s = clean_set(body)
         eid = int(body["entry_id"])
+        if s.get("warmup"):
+            check_warmup(eid, None, True)
         s["entry_id"] = eid
         s["seq"] = CON.execute("SELECT coalesce(max(seq), -1) + 1 FROM sets WHERE entry_id = ?", (eid,)).fetchone()[0]
         s.setdefault("time", time.strftime("%H:%M"))
@@ -395,6 +408,9 @@ def put(path, body):
     ident = int(ident)
     if kind == "set":
         s = clean_set(body)
+        cur = one("SELECT entry_id, warmup FROM sets WHERE id = ?", (ident,))
+        if "warmup" in s and bool(s["warmup"]) != bool(cur["warmup"]):   # only check changes, so older sets stay editable
+            check_warmup(cur["entry_id"], ident, bool(s["warmup"]))
         if s:
             CON.execute(f"UPDATE sets SET {','.join(c + '=?' for c in s)} WHERE id=?", list(s.values()) + [ident])
         return one("SELECT * FROM sets WHERE id = ?", (ident,))

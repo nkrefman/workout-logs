@@ -530,8 +530,14 @@ function setSheet(e, w, existing) {
       form.append(wheelRow([...reps.cols, "×", ...wt.cols, unit]));
       collect = () => ({ entered_weight: wt.get(), entered_unit: unit.value(), reps: reps.get() });
     }
-    const warm = existing ? !!existing.warmup : !!ref?.warmup;
-    form.append(h(`<div class="row extra"><button type="button" class="chip ${warm ? "on" : ""}" data-warm>Warm-up</button><input data-k="notes" class="grow" placeholder="Notes" value="${esc(existing?.notes || "")}"></div>`));
+    // warm-ups only at the start: set 1, or right after another warm-up; and a warm-up can only be
+    // un-marked if no warm-up follows it
+    const prevWarm = n === 0 || !!e.sets[n - 1]?.warmup;
+    const nextWarm = !!(existing && e.sets[n + 1]?.warmup);
+    const warm = existing ? !!existing.warmup : !!ref?.warmup && prevWarm;
+    const locked = warm ? nextWarm : !prevWarm;
+    form.append(h(`<div class="row extra"><button type="button" class="chip ${warm ? "on" : ""}" data-warm ${locked ? "disabled" : ""}>Warm-up</button><input data-k="notes" class="grow" placeholder="Notes" value="${esc(existing?.notes || "")}"></div>`));
+    if (locked) form.append(h(`<p class="small mute" style="margin:4px 0 0">${warm ? `Set ${n + 2} is also a warm-up; un-mark that one first.` : "Only the first sets of a move can be warm-ups."}</p>`));
     const wb = form.querySelector("[data-warm]"); wb.onclick = () => wb.classList.toggle("on");
     body.append(form);
     // header actions: trash (when editing) and a check to save
