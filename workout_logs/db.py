@@ -16,7 +16,8 @@ DB_PATH = os.environ.get("WORKOUT_DB", os.path.join(ROOT, "data", "workouts.sqli
 BACKUP_DIR = os.path.join(os.path.dirname(DB_PATH), "backups")
 
 MODES = ["Free weight", "Machine", "Cable", "Bodyweight", "Cardio"]
-GROUPS = ["Chest", "Back", "Shoulders", "Biceps", "Triceps", "Legs", "Core", "Cardio"]
+GROUPS = ["Chest", "Upper Back", "Lower Back", "Shoulders", "Biceps", "Triceps", "Legs", "Abs", "Cardio"]
+LOWER_BACK = ["Back Extension", "Deadlift", "Good Morning"]   # everything else from the old "Back" is upper back
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS muscle_group (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, sort INTEGER);
@@ -111,10 +112,29 @@ def connect(path=None):
     return con
 
 
+def migrate_groups(con):
+    """Older logs had Back (now Upper Back + Lower Back) and Core (now Abs)."""
+    names = {r[0] for r in con.execute("SELECT name FROM muscle_group")}
+    if "Back" in names and "Upper Back" not in names:
+        con.execute("UPDATE muscle_group SET name = 'Upper Back' WHERE name = 'Back'")
+    if "Core" in names and "Abs" not in names:
+        con.execute("UPDATE muscle_group SET name = 'Abs' WHERE name = 'Core'")
+    for mid, sec in con.execute("SELECT id, secondary_groups FROM movement").fetchall():
+        new = [{"Back": "Upper Back", "Core": "Abs"}.get(g, g) for g in json.loads(sec)]
+        if new != json.loads(sec):
+            con.execute("UPDATE movement SET secondary_groups = ? WHERE id = ?", (json.dumps(new), mid))
+
+
 def init(con):
     con.executescript(SCHEMA)
+    migrate_groups(con)
     for i, g in enumerate(GROUPS):
         con.execute("INSERT OR IGNORE INTO muscle_group(name, sort) VALUES (?, ?)", (g, i))
+        con.execute("UPDATE muscle_group SET sort = ? WHERE name = ?", (i, g))
+    # lower-back moves that still sit under Upper Back after the split
+    con.execute(f"""UPDATE movement SET muscle_group_id = (SELECT id FROM muscle_group WHERE name = 'Lower Back')
+                    WHERE name IN ({','.join('?' * len(LOWER_BACK))})
+                      AND muscle_group_id = (SELECT id FROM muscle_group WHERE name = 'Upper Back')""", LOWER_BACK)
     for i, b in enumerate(dict.fromkeys(RESISTANCE_BRANDS + CARDIO_BRANDS)):
         con.execute("INSERT OR IGNORE INTO brand(name, sort) VALUES (?, ?)", (b, i))
         con.execute("UPDATE brand SET resistance = resistance OR ?, cardio = cardio OR ? WHERE name = ?",

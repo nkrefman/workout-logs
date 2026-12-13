@@ -102,10 +102,24 @@ def entry_rows(where, args):
     return es
 
 
+def group_names(workout_ids):
+    """Main muscle groups per workout, in the standard order (Chest, Upper Back, ... Cardio)."""
+    if not workout_ids:
+        return {}
+    out = {}
+    for r in rows(f"""SELECT DISTINCT e.workout_id, g.name, g.sort FROM entry e JOIN exercise x ON x.id = e.exercise_id
+                      JOIN movement m ON m.id = x.movement_id JOIN muscle_group g ON g.id = m.muscle_group_id
+                      WHERE e.workout_id IN ({','.join('?' * len(workout_ids))}) ORDER BY g.sort""", list(workout_ids)):
+        out.setdefault(r["workout_id"], []).append(r["name"])
+    return out
+
+
 def workout(wid):
     w = one("SELECT * FROM workout WHERE id = ?", (wid,))
     if w:
         w["entries"] = entry_rows("e.workout_id = ? ORDER BY e.seq, e.id", (wid,))
+        w["groups"] = group_names([wid]).get(wid, [])
+        w["title"] = " + ".join(w["groups"])
     return w
 
 
@@ -120,9 +134,11 @@ def workouts(before=None, limit=30):
                       JOIN exercise x ON x.id = e.exercise_id JOIN movement m ON m.id = x.movement_id
                       JOIN muscle_group g ON g.id = m.muscle_group_id
                       WHERE e.workout_id IN ({','.join('?' * len(ids))}) ORDER BY e.seq""", ids)
+        gn = group_names(ids)
         for w in ws:
             mine = [e for e in es if e["workout_id"] == w["id"]]
-            w["groups"] = list(dict.fromkeys(e["grp"] for e in mine))
+            w["groups"] = gn.get(w["id"], [])
+            w["title"] = " + ".join(w["groups"])
             w["names"] = list(dict.fromkeys(e["display_name"] for e in mine))
     return ws
 

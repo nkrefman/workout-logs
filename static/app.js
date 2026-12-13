@@ -118,7 +118,7 @@ function workoutList(ws) {
   const box = h(`<div class="list"></div>`);
   for (const w of ws) {
     box.append(h(`<a class="card" href="#/workout/${w.id}"><div class="row"><b class="grow">${esc(nice(w.date))}</b><span class="mute small">${w.moves} moves · ${w.sets} sets</span></div>
-      <div class="small mute">${esc(w.groups.join(" · ") || w.name)}</div><div class="small">${esc(w.names.slice(0, 6).join(", "))}${w.names.length > 6 ? "…" : ""}</div></a>`));
+      <div class="small mute">${esc(w.title || "No moves yet")}</div>${w.notes ? `<div class="small mute note">${esc(w.notes)}</div>` : ""}<div class="small">${esc(w.names.slice(0, 6).join(", "))}${w.names.length > 6 ? "…" : ""}</div></a>`));
   }
   return box;
 }
@@ -127,12 +127,12 @@ function workoutList(ws) {
 async function showWorkout(id, isToday) {
   const w = await get(`/api/workout/${id}`);
   $("#title").textContent = isToday ? "Today" : nice(w.date);
-  $("#sub").textContent = w.name || "";
+  $("#sub").textContent = "";   // the title (main muscle groups of the moves logged) is in the card below, where it can wrap
   view.innerHTML = "";
-  const head = h(`<div class="card"><div class="row wrap"><input class="grow" style="min-width:150px" placeholder="Workout name (optional)" value="${esc(w.name)}">
-    <input type="date" style="width:auto" value="${w.date}"></div></div>`);
-  const [nameIn, dateIn] = head.querySelectorAll("input");
-  nameIn.onchange = () => api("PUT", `/api/workout/${id}`, { name: nameIn.value }).then(() => ($("#sub").textContent = nameIn.value));
+  const head = h(`<div class="card"><div class="row"><b class="grow">${esc(w.title || "No moves yet")}</b><input type="date" style="width:auto" value="${w.date}"></div>
+    <textarea rows="2" placeholder="Notes for this workout" style="margin-top:8px">${esc(w.notes || "")}</textarea></div>`);
+  const dateIn = head.querySelector("input"), notesIn = head.querySelector("textarea");
+  notesIn.onchange = () => api("PUT", `/api/workout/${id}`, { notes: notesIn.value }).then(() => toast("Notes saved"));
   dateIn.onchange = () => api("PUT", `/api/workout/${id}`, { date: dateIn.value }).then(() => toast("Date changed"));
   view.append(head);
   for (const e of w.entries) view.append(moveCard(e, w));
