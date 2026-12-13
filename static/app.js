@@ -261,7 +261,7 @@ function moveCard(e, w) {
   });
   card.querySelector(".addset").onclick = () => setSheet(e, w);
   card.querySelector(".hist").onclick = () => moveHistory(e, w);
-  card.querySelector(".chart").onclick = () => { location.hash = `#/charts/${e.movement_id}`; };
+  card.querySelector(".chart").onclick = () => { chartState.focus = { movement: e.movement_id, key: setupKey(e) }; location.hash = `#/charts/${e.movement_id}`; };
   const q = new URLSearchParams({ exercise_id: e.exercise_id, implement: e.implement, brand: e.brand, model: e.model, options: JSON.stringify(e.options), before_workout: w.id });
   get(`/api/last?${q}`).then(r => {
     e.lastTime = r;
@@ -703,6 +703,7 @@ const METRICS = {
 const chartState = { group: null, movement: null, metric: null, range: null, shown: new Map(), editing: null,
   gap: null };   // days between points before the line breaks; loaded from data/settings.json
 const GAPS = [[31, "1 month"], [92, "3 months"], [183, "6 months"], [365, "1 year"], [100000, "Always"]];
+const setupKey = s => JSON.stringify([s.display_name, equip(s), s.options]);   // one chart line per setup
 const DEFAULT_LINES = 4;   // the most-logged setups are shown; the rest start hidden
 
 async function showCharts(mid) {
@@ -820,17 +821,22 @@ async function showCharts(mid) {
     h(`<div class="sec-label">Connect dots within</div>`), gc);
   view.append(h(`<div class="card"></div>`), card, h(`<hr class="divider">`), pick);
   view.firstElementChild.append(body);
-  view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged are shown; tap any setup in the list to show or hide it. Warm-up sets are left out. Dots further apart than "Connect dots within" aren't joined.</p>`));
+  view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged in the time range are shown (plus the setup you came from, if you tapped a move's chart button); tap any setup in the list to show or hide it. Warm-up sets are left out. Dots further apart than "Connect dots within" aren't joined.</p>`));
 
   function renderBody() {
     body.innerHTML = "";
     const [, , since, until] = bounds();
     const inRange = p => p.date >= since && p.date <= until;
-    const series = data.series.map((s, i) => ({ ...s, color: COLORS[i % COLORS.length], key: JSON.stringify([s.display_name, equip(s), s.options]),
-      pts: s.points.filter(p => inRange(p) && p[chartState.metric] != null) })).filter(s => s.pts.length);
+    // rank setups by days logged within the range; a setup opened from a move card goes first
+    const focus = chartState.focus?.movement === chartState.movement ? chartState.focus.key : null;
+    const series = data.series.map(s => ({ ...s, key: setupKey(s), pts: s.points.filter(p => inRange(p) && p[chartState.metric] != null) }))
+      .filter(s => s.pts.length)
+      .sort((a, b) => (b.key === focus) - (a.key === focus) || b.pts.length - a.pts.length || a.display_name.localeCompare(b.display_name))
+      .map((s, i) => ({ ...s, color: COLORS[i % COLORS.length] }));
     if (!series.length) { body.append(h(`<p class="mute">Nothing recorded for this measure in this range.</p>`)); return; }
     const readout = h(`<div class="small" style="min-height:20px;margin-top:6px">Tap the chart to read a point.</div>`);
-    const visible = (s, i) => chartState.shown.has(s.key) ? chartState.shown.get(s.key) : i < DEFAULT_LINES;
+    const extra = series.some(x => x.key === focus) ? 1 : 0;   // the setup you came from is shown on top of the usual ones
+    const visible = (s, i) => chartState.shown.has(s.key) ? chartState.shown.get(s.key) : i < DEFAULT_LINES + extra;
     body.append(drawChart(series.filter(visible), readout), readout);
     const leg = h(`<div class="legend"></div>`);
     series.forEach((s, i) => {
