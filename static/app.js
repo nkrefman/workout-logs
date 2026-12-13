@@ -732,7 +732,10 @@ function drawChart(series, readout) {
   let x0 = Math.min(...all.map(p => t(p.date))), x1 = Math.max(...all.map(p => t(p.date)));
   if (x0 === x1) { x0 -= 864e5 * 15; x1 += 864e5 * 15; }
   let y0 = Math.min(...all.map(p => p[metric])), y1 = Math.max(...all.map(p => p[metric]));
-  const pad = (y1 - y0) * 0.08 || Math.max(1, y1 * 0.1); y0 = Math.max(0, y0 - pad); y1 += pad;
+  // headroom above and below the data, then widen to whole gridline steps so the extremes never touch the edge
+  const pad = (y1 - y0) * 0.12 || Math.max(1, y1 * 0.1);
+  const lo = Math.max(0, y0 - pad), hi = y1 + pad, gs = niceStep((hi - lo) / 4);
+  y0 = Math.max(0, Math.floor(lo / gs) * gs); y1 = Math.ceil(hi / gs) * gs;
   const X = v => L + (v - x0) / (x1 - x0) * (W - L - R), Y = v => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
   let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
   const step = niceStep((y1 - y0) / 4);
