@@ -4,6 +4,7 @@ Records compare a move only with earlier sessions of the same setup (same exerci
 because different machines and options aren't comparable. Warm-up sets never count.
 
 Set badges     heaviest (strength), rep_pr (more reps at a weight than ever at that weight or more),
+               hot_set (heaviest ever for that set number, e.g. the heaviest 3rd set; "Hot start" for set 1),
                longest / farthest / fastest (cardio, timed holds)
 Move badges    volume_pr (most weight x reps in one session), nth (10th, 25th, 50th, 100th... time doing the move)
 Workout badges nth_workout (100th, 200th...), streak (weeks in a row with a workout), comeback (first after 2+ weeks off)
@@ -43,8 +44,12 @@ def compute(con):
         if eid not in entries:
             entries[eid] = {"id": eid, "setup": (xid, imp, brand, model, opts), "movement": mid, "kind": kind, "sets": []}
             workouts[-1]["entries"].append(entries[eid])
-        if sid is not None and not warm:
-            entries[eid]["sets"].append({"id": sid, "w": wt or 0, "r": reps or 0, "d": dur or 0, "mi": dist or 0})
+        if sid is not None:
+            # pos = set number as shown in the app (warm-ups count towards the numbering, but never earn badges)
+            entries[eid]["n_all"] = entries[eid].get("n_all", 0) + 1
+            if not warm:
+                entries[eid]["sets"].append({"id": sid, "w": wt or 0, "r": reps or 0, "d": dur or 0, "mi": dist or 0,
+                                             "pos": entries[eid]["n_all"]})
 
     out_sets, out_entries, out_workouts = {}, {}, {}
     setup = {}       # setup key -> records so far
@@ -74,7 +79,8 @@ def compute(con):
         for e in w["entries"]:
             if not e["sets"]:
                 continue
-            rec = setup.setdefault(e["setup"], {"n": 0, "heaviest": 0, "reps_at": {}, "volume": 0, "longest": 0, "farthest": 0, "fastest": 0})
+            rec = setup.setdefault(e["setup"], {"n": 0, "heaviest": 0, "reps_at": {}, "volume": 0, "longest": 0, "farthest": 0, "fastest": 0,
+                                                "at_pos": {}})
             eb, sb = [], {}
             enough = rec["n"] >= MIN_PRIOR
             if e["kind"] == "strength":
@@ -91,6 +97,16 @@ def compute(con):
                         best = (s, prev)
                 if best:
                     sb.setdefault(best[0]["id"], []).append(badge("rep_pr", "Rep record", f"{best[0]['r']} reps at {num(best[0]['w'])} lb (best before: {best[1]})"))
+                # hot set: heavier than any earlier set with the same number (skipped when it's already the Heaviest)
+                for s in e["sets"]:
+                    prev = rec["at_pos"].get(s["pos"])
+                    if s["w"] and prev and prev["n"] >= MIN_PRIOR and s["w"] > prev["w"] and s["id"] not in sb:
+                        label = "Hot start" if s["pos"] == 1 else "Hot set"
+                        sb.setdefault(s["id"], []).append(badge("hot_set", label, f"heaviest set {s['pos']} yet: {num(s['w'])} lb (best before: {num(prev['w'])})"))
+                for s in e["sets"]:
+                    if s["w"]:
+                        p = rec["at_pos"].setdefault(s["pos"], {"w": 0, "n": 0})
+                        p["w"], p["n"] = max(p["w"], s["w"]), p["n"] + 1
                 vol = sum(s["w"] * s["r"] for s in e["sets"])
                 if rec["n"] >= MIN_PRIOR_VOLUME and vol > rec["volume"] > 0:
                     eb.append(badge("volume_pr", "Volume record", f"{num(round(vol))} lb moved (best before: {num(round(rec['volume']))})"))

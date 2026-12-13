@@ -22,8 +22,8 @@ function nice(date) {
 }
 function toast(msg, ms = 1800) { const t = h(`<div class="toast">${esc(msg)}</div>`); document.body.append(t); setTimeout(() => t.remove(), ms); }
 // ------------------------------------------------------------ badges (worked out on the server, see workout_logs/badges.py)
-const BADGE_ICON = { heaviest: "🏆", rep_pr: "💪", volume_pr: "📈", longest: "⏱️", farthest: "📏", fastest: "⚡",
-  nth: "🎯", nth_workout: "🎉", streak: "🔥", comeback: "👋" };
+const BADGE_ICON = { heaviest: "🏆", hot_set: "🔥", rep_pr: "💪", volume_pr: "📈", longest: "⏱️", farthest: "📏", fastest: "⚡",
+  nth: "🎯", nth_workout: "🎉", streak: "📆", comeback: "👋" };
 const badgeHtml = bs => (bs || []).map(b => `<span class="bdg bdg-${b.k}" data-detail="${esc(b.detail ? `${b.label}: ${b.detail}` : b.label)}">${BADGE_ICON[b.k] || "🏅"} ${esc(b.label)}</span>`).join("");
 // tapping a badge says what it was for (and doesn't open the set or the workout underneath)
 document.addEventListener("click", ev => {
