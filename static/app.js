@@ -53,20 +53,31 @@ function setText(s, kind) {
   }
   return bits.join(" · ") || "—";
 }
+function shortDate(d) { const [y, m, dd] = d.split("-"); return `${+m}/${+dd}/${y.slice(2)}`; }
+function shortSet(s, kind) {
+  if (kind === "cardio") return [s.duration_s ? `${mins(s.duration_s)} min` : "", s.distance_mi ? `${num(s.distance_mi)} mi` : ""].filter(Boolean).join(" · ") || "—";
+  if (kind === "timed") return `${s.duration_s ?? "—"} s${s.weight_lb ? ` +${num(s.weight_lb)}` : ""}`;
+  const wt = s.entered_unit === "kg" ? `${num(s.entered_weight)}kg` : `${num(s.weight_lb)}`;
+  return `${s.reps ?? "—"}×${wt}${s.warmup ? " w" : ""}`;
+}
 function setsLine(e) { return e.sets.map(s => setText(s, kindOf(e)).replace(/<[^>]+>/g, "")).join(",  "); }
 
 // ------------------------------------------------------------ sheet (bottom panel with steps)
 const sheet = { stack: [] };
-function openSheet(title, render) { sheet.stack = []; pushSheet(title, render); $("#sheet").hidden = false; }
+function openSheet(title, render, opts = {}) { sheet.stack = []; $("#sheet").classList.toggle("dock", !!opts.dock); pushSheet(title, render); $("#sheet").hidden = false; }
 function pushSheet(title, render) { sheet.stack.push({ title, render }); drawSheet(); }
 function drawSheet() {
   const top = sheet.stack[sheet.stack.length - 1];
   $("#sheet-title").textContent = top.title;
   $("#sheet-back").style.visibility = sheet.stack.length > 1 ? "visible" : "hidden";
+  $("#sheet-actions").innerHTML = "";
   const body = $("#sheet-body"); body.innerHTML = ""; top.render(body);
   $(".sheet-card").scrollTop = 0;
 }
-function closeSheet() { $("#sheet").hidden = true; sheet.stack = []; }
+function closeSheet() {
+  $("#sheet").hidden = true; sheet.stack = [];
+  document.body.style.paddingBottom = ""; document.querySelectorAll(".set.editing").forEach(r => r.classList.remove("editing"));
+}
 $("#sheet-close").onclick = closeSheet;
 $("#sheet-back").onclick = () => { if (sheet.stack.length > 1) { sheet.stack.pop(); drawSheet(); } };
 $("#sheet").onclick = e => { if (e.target.id === "sheet") closeSheet(); };
@@ -140,9 +151,10 @@ function moveCard(e, w) {
   const kind = kindOf(e);
   const card = h(`<div class="card move"><div class="row"><h3 class="grow"><a href="javascript:void 0" class="hist">${esc(e.display_name)} <span class="mute small">history ›</span></a></h3><button class="soft">+ Set</button></div>
     <div>${moveTags(e)}</div><div class="sets"></div><div class="last"></div></div>`);
+  e._card = card;
   const sets = card.querySelector(".sets");
   e.sets.forEach((s, i) => {
-    const row = h(`<div class="set"><span class="n">${i + 1}</span><span class="grow">${setText(s, kind)}</span>${s.warmup ? '<span class="w">warm-up</span>' : ""}</div>`);
+    const row = h(`<div class="set"><span class="n">${i + 1}</span><span class="grow">${setText(s, kind)}${s.warmup ? ' <span class="w">warm-up</span>' : ""}</span><span class="prior"></span></div>`);
     row.onclick = () => setSheet(e, w, s);
     sets.append(row);
   });
@@ -151,8 +163,17 @@ function moveCard(e, w) {
   const q = new URLSearchParams({ exercise_id: e.exercise_id, implement: e.implement, brand: e.brand, model: e.model, options: JSON.stringify(e.options), before_workout: w.id });
   get(`/api/last?${q}`).then(r => {
     e.lastTime = r;
-    const l = r.same;
-    if (l) card.querySelector(".last").textContent = `Last time (${nice(l.date)}): ${setsLine(l)}`;
+    const l = r.same, recent = r.recent || [];
+    // beside each set: that set number from the last 3 times with this setup
+    const priorHtml = i => recent.map(p => { const x = p.sets[i]; return `<div>${shortDate(p.date)} ${x ? shortSet(x, kind) : "—"}</div>`; }).join("");
+    sets.querySelectorAll(".set").forEach((row, i) => { row.querySelector(".prior").innerHTML = priorHtml(i); });
+    // today: sets you did last time but not yet now, ready to log
+    if (w.date === today() && l) for (let i = e.sets.length; i < l.sets.length; i++) {
+      const row = h(`<div class="set todo"><span class="n">${i + 1}</span><span class="grow mute">${i === e.sets.length ? "next" : ""}</span><span class="prior">${priorHtml(i)}</span></div>`);
+      row.onclick = () => setSheet(e, w);
+      sets.append(row);
+    }
+    if (l) card.querySelector(".last").textContent = "";
     else if (r.any) card.querySelector(".last").textContent = `First time with this setup. Last ${r.any.display_name} (${equip(r.any) || "—"}, ${nice(r.any.date)}): ${setsLine(r.any)}`;
     else card.querySelector(".last").textContent = "First time.";
   });
@@ -215,19 +236,59 @@ async function moveHistory(cur, w) {
 // A hidden input holds the value; it keeps the original value until a wheel is actually moved.
 const IT = 40; // px per wheel item
 const DECS = { q: [0, 0.25, 0.5, 0.75], tenth: [...Array(10).keys()].map(i => i / 10), hund: [...Array(100).keys()].map(i => i / 100) };
-const decLabel = (v, kind) => kind === "hund" ? "." + String(Math.round(v * 100)).padStart(2, "0") : (v ? String(+v.toFixed(2)).slice(1) : ".0");
-function wheelCol(vals, fmt, cls = "") {
-  return `<div class="wheel ${cls}"><div class="pad"></div>${vals.map(v => `<div class="it" data-v="${v}">${fmt(v)}</div>`).join("")}<div class="pad"></div></div>`;
+const decLabel = (v, kind) => kind === "hund" ? "." + String(Math.round(v * 100)).padStart(2, "0") : kind === "q" ? "." + String(Math.round(v * 100)).padStart(2, "0") : "." + Math.round(v * 10);
+function range(min, max, step = 1, blank = false) { const out = blank ? [""] : []; for (let i = 0; min + i * step <= max + 1e-9; i++) out.push(+(min + i * step).toFixed(2)); return out; }
+// where a value sits on an int column (+ optional fraction column)
+function wheelPos(value, { min = 0, step = 1, dec = "", blank = false } = {}) {
+  if ((value === "" || value == null) && blank) return [0, 0];
+  const v = Number(value) || 0, off = blank ? 1 : 0;
+  if (!dec) return [Math.max(0, Math.round((v - min) / step)) + off, 0];
+  const unit = DECS[dec][1]; let whole = Math.floor(v), part = Math.round((v - whole) / unit);
+  if (part >= DECS[dec].length) { whole += 1; part = 0; }
+  return [Math.max(0, Math.round((whole - min) / step)) + off, part];
 }
-// opts: min, max, step (whole-number column), dec: "q" | "tenth" | "hund" (a second column for the fraction),
-// blank: true adds "—" (not recorded) at the top
-function wheel(label, value, key, { min = 0, max = 100, step = 1, dec = "", blank = false } = {}) {
-  const ints = blank ? [""] : [];
-  for (let i = 0; min + i * step <= max + 1e-9; i++) ints.push(+(min + i * step).toFixed(2));
-  return `<div><label>${label}</label><div class="wheels" data-wheel data-min="${min}" data-step="${step}" data-dec="${dec}" data-blank="${blank ? 1 : 0}">
-    <input type="hidden" data-k="${key}" value="${esc(value ?? "")}">
-    ${wheelCol(ints, v => v === "" ? "—" : v, "int")}${dec ? wheelCol(DECS[dec], v => decLabel(v, dec), "frac " + dec) : ""}</div></div>`;
+// one spinning column; .live/.touched only once the user handles it
+function makeCol(vals, fmt, idx0, cls = "") {
+  const el = h(`<div class="wheel ${cls}"><div class="pad"></div>${vals.map(v => `<div class="it">${fmt(v)}</div>`).join("")}<div class="pad"></div></div>`);
+  const items = el.querySelectorAll(".it");
+  idx0 = Math.max(0, Math.min(vals.length - 1, idx0));
+  const col = { el, idx: idx0, touched: false, onchange: null, value: () => vals[col.idx], place: () => { el.scrollTop = idx0 * IT; } };
+  items[idx0].classList.add("on");
+  spin(el);
+  let raf = 0;
+  el.addEventListener("scroll", () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const i = Math.max(0, Math.min(vals.length - 1, Math.round(el.scrollTop / IT)));
+      if (i !== col.idx) { items[col.idx].classList.remove("on"); items[i].classList.add("on"); col.idx = i; if (col.touched) col.onchange?.(); }
+    });
+  }, { passive: true });
+  ["pointerdown", "wheel"].forEach(t => el.addEventListener(t, () => { col.touched = true; }, { passive: true }));
+  return col;
 }
+// a row of columns and labels sharing one highlight bar; parts: col objects or label strings
+function wheelRow(parts) {
+  const row = h(`<div class="wheelrow"></div>`);
+  for (const p of parts) row.append(typeof p === "string" ? h(`<span class="wl">${p}</span>`) : p.el);
+  requestAnimationFrame(() => parts.forEach(p => p.place?.()));
+  return row;
+}
+// int (+ fraction) columns for one number; get() gives the number ("" for not recorded), or the original if untouched
+function numberCols(value, opts) {
+  const { min = 0, max = 100, step = 1, dec = "", blank = false } = opts;
+  const [ii, di] = wheelPos(value, opts);
+  const ci = makeCol(range(min, max, step, blank), v => v === "" ? "—" : v, ii, "int");
+  const cd = dec ? makeCol(DECS[dec], v => decLabel(v, dec), di, "frac") : null;
+  const cols = cd ? [ci, cd] : [ci];
+  return {
+    cols,
+    touched: () => cols.some(c => c.touched),
+    get: () => { if (!cols.some(c => c.touched)) return value ?? ""; const a = ci.value(); return a === "" ? "" : num(a + (cd ? cd.value() : 0)); },
+    onchange: f => cols.forEach(c => c.onchange = f),
+  };
+}
+
 // Wheel physics: drag follows the finger 1:1 (fine control); a flick keeps spinning with a boosted
 // speed and slow decay; repeated flicks the same way add up; a tap stops it; it always settles on a number.
 const SPIN_GAIN = 3, SPIN_FRICTION = 0.965; // per 16 ms frame
@@ -283,106 +344,103 @@ function spin(c) {
   c.addEventListener("wheel", ev => { ev.preventDefault(); stop(); c.scrollTop = clamp(c.scrollTop + ev.deltaY); clearTimeout(wt); wt = setTimeout(() => settle(), 120); }, { passive: false });
 }
 
-function wireWheels(el) {
-  el.querySelectorAll("[data-wheel]").forEach(box => {
-    const inp = box.querySelector("input"), cols = [...box.querySelectorAll(".wheel")];
-    const step = Number(box.dataset.step), min = Number(box.dataset.min), dk = box.dataset.dec, blank = box.dataset.blank === "1";
-    const decs = dk ? DECS[dk] : null, unit = decs ? decs[1] : 0;
-    const empty = inp.value === "";
-    const v0 = Number(inp.value) || 0;
-    let whole, part = 0;
-    if (decs) { whole = Math.floor(v0); part = Math.round((v0 - whole) / unit) * unit; if (part > 1 - unit / 2) { whole += 1; part = 0; } }
-    else whole = Math.round((v0 - min) / step) * step + min;
-    const intIdx = empty && blank ? 0 : Math.max(0, Math.round((whole - min) / step)) + (blank ? 1 : 0);
-    const decIdx = decs ? Math.round(part / unit) : 0;
-    const idx = c => Math.max(0, Math.min(c.querySelectorAll(".it").length - 1, Math.round(c.scrollTop / IT)));
-    const mark = c => { const items = c.querySelectorAll(".it"), i = idx(c); if (c._on !== i) { items[c._on]?.classList.remove("on"); items[i].classList.add("on"); c._on = i; } return items[i].dataset.v; };
-    let ready = false;
-    const read = () => { const a = mark(cols[0]), b = decs ? Number(mark(cols[1])) : 0; if (ready) inp.value = a === "" ? "" : num(Number(a) + b); };
-    cols.forEach(c => {
-      let raf = 0;
-      c.addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; read(); }); }, { passive: true });
-      spin(c);
-    });
-    // position after the sheet is laid out; mark the wheels as live only once the user touches them
-    requestAnimationFrame(() => {
-      cols[0].scrollTop = intIdx * IT;
-      if (decs) cols[1].scrollTop = decIdx * IT;
-      read();
-      const go = () => { ready = true; };
-      cols.forEach(c => ["pointerdown", "touchstart", "wheel", "keydown"].forEach(t => c.addEventListener(t, go, { passive: true })));
-    });
-  });
-}
+const TRASH = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
+const CHECK = `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
+const CARDIO_FIELDS = [
+  { k: "duration_min", label: "Time", unit: "min", max: 240, dec: "q" },
+  { k: "distance_mi", label: "Distance", unit: "mi", max: 40, dec: "hund" },
+  { k: "resistance", label: "Level", unit: "", max: 40 },
+  { k: "incline", label: "Incline", unit: "", max: 30, step: 0.5 },
+  { k: "calories", label: "Calories", unit: "cal", max: 2500 },
+  { k: "avg_hr", label: "Heart rate", unit: "bpm", min: 40, max: 220 },
+  { k: "spm", label: "Steps/min", unit: "spm", max: 250 },
+  { k: "speed_mph", label: "Speed", unit: "mph", max: 20, dec: "tenth" },
+];
 
+// Set editor: docked at the bottom so the move's sets (with the last 3 times) stay in view above it.
 function setSheet(e, w, existing) {
   const kind = kindOf(e);
-  // a new set starts from the same set number last time (GymBook style), else this session's last set
   const n = existing ? e.sets.indexOf(existing) : e.sets.length;
   const recent = e.lastTime?.recent || [];
-  const ref = existing ? null : recent[0]?.sets[n];
+  const ref = existing ? null : recent[0]?.sets[n];   // GymBook style: start from the same set number last time
   const prev = existing || ref || e.sets[e.sets.length - 1] || (e.lastTime?.same?.sets || []).find(s => !s.warmup) || {};
-  openSheet(existing ? `Edit set` : `${e.display_name} · set ${e.sets.length + 1}`, body => {
-    let unit = existing?.entered_unit || "lb";
-    const wval = () => existing ? (unit === "kg" ? existing.entered_weight : existing.weight_lb) : prev.weight_lb;
-    const form = h(`<div></div>`);
-    form.append(h(`<div class="desc">${esc(e.display_name)} ${moveTags(e)}</div>`));
-    if (recent.length && n >= 0) {
-      const lines = recent.map(r => { const x = r.sets[n]; return `<div class="row"><span class="mute grow">${nice(r.date)}</span><span>${x ? setText(x, kind) + (x.warmup ? ' <span class="w">w</span>' : "") : '<span class="mute">—</span>'}</span></div>`; }).join("");
-      form.append(h(`<div class="card small prior"><div class="mute small" style="margin-bottom:4px">Set ${n + 1}, last ${recent.length === 1 ? "time" : recent.length + " times"}</div>${lines}</div>`));
-    }
+  let collect;
+  openSheet(existing ? `Edit set ${n + 1}` : `Set ${n + 1}`, body => {
+    const form = h(`<div class="setform"></div>`);
     if (kind === "cardio") {
-      const ex = k => existing ? num(existing[k]) : "";
-      form.append(h(`<div class="fields three">
-        ${wheel("Minutes", mins(prev.duration_s), "duration_min", { max: 240, dec: "q", blank: true })}
-        ${wheel("Distance (mi)", ex("distance_mi"), "distance_mi", { max: 40, dec: "hund", blank: true })}
-        ${wheel("Resistance", num(prev.resistance), "resistance", { max: 40, blank: true })}
-        ${wheel("Incline", num(prev.incline), "incline", { max: 30, step: 0.5, blank: true })}
-        ${wheel("Calories", ex("calories"), "calories", { max: 2500, blank: true })}
-        ${wheel("Avg heart rate", ex("avg_hr"), "avg_hr", { min: 40, max: 220, blank: true })}
-        ${wheel("Steps/min", ex("spm"), "spm", { max: 250, blank: true })}
-        ${wheel("Speed (mph)", ex("speed_mph"), "speed_mph", { max: 20, dec: "tenth", blank: true })}</div>`));
+      const vals = {
+        duration_min: mins(prev.duration_s), resistance: num(prev.resistance), incline: num(prev.incline),
+        ...Object.fromEntries(["distance_mi", "calories", "avg_hr", "spm", "speed_mph"].map(k => [k, existing ? num(existing[k]) : ""])),
+      };
+      const tiles = h(`<div class="tiles"></div>`), spot = h(`<div></div>`);
+      let cur = null;
+      const show = f => {
+        cur = f;
+        tiles.querySelectorAll(".tile").forEach(t => t.classList.toggle("on", t.dataset.k === f.k));
+        const nc = numberCols(vals[f.k], { ...f, blank: true });
+        nc.onchange(() => { vals[f.k] = nc.get(); drawTiles(); });
+        spot.replaceChildren(wheelRow([...nc.cols, f.unit || " "]));
+      };
+      const drawTiles = () => {
+        tiles.innerHTML = "";
+        for (const f of CARDIO_FIELDS) {
+          const t = h(`<button type="button" class="tile ${cur === f ? "on" : ""}" data-k="${f.k}"><span>${f.label}</span><b>${vals[f.k] === "" ? "—" : esc(vals[f.k]) + (f.unit ? ` <small>${f.unit}</small>` : "")}</b></button>`);
+          t.onclick = () => show(f);
+          tiles.append(t);
+        }
+      };
+      drawTiles(); form.append(tiles, spot); show(CARDIO_FIELDS[0]);
+      collect = () => {
+        const out = { duration_s: vals.duration_min === "" ? null : Math.round(Number(vals.duration_min) * 60) };
+        for (const f of CARDIO_FIELDS.slice(1)) out[f.k] = vals[f.k];
+        return out;
+      };
     } else if (kind === "timed") {
-      form.append(h(`<div class="fields">${wheel("Seconds", prev.duration_s ?? 30, "duration_s", { max: 600, step: 5 })}${wheel("Added weight (lb)", num(prev.weight_lb) || 0, "weight", { max: 300, dec: "q" })}</div>`));
+      const secs = numberCols(prev.duration_s ?? 30, { max: 600, step: 5 });
+      const add = numberCols(num(prev.weight_lb) || 0, { max: 300, dec: "q" });
+      form.append(wheelRow([...secs.cols, "sec  +", ...add.cols, "lb"]));
+      collect = () => ({ duration_s: secs.get(), entered_weight: add.get(), entered_unit: "lb" });
     } else {
-      form.append(h(`<div class="fields">${wheel("Weight", num(wval()) || 0, "weight", { max: 1000, dec: "q" })}${wheel("Reps", prev.reps ?? 10, "reps", { max: 100 })}</div>`));
-      const u = h(`<div class="row" style="margin-top:6px"><span class="mute small grow">Unit</span><div class="chips"><button class="chip" data-u="lb">lb</button><button class="chip" data-u="kg">kg (this set only)</button></div></div>`);
-      const drawU = () => u.querySelectorAll("[data-u]").forEach(b => b.classList.toggle("on", b.dataset.u === unit));
-      u.querySelectorAll("[data-u]").forEach(b => b.onclick = () => { unit = b.dataset.u; drawU(); });
-      drawU(); form.append(u);
+      const unit0 = existing?.entered_unit || "lb";
+      const w0 = existing ? (unit0 === "kg" ? existing.entered_weight : existing.weight_lb) : prev.weight_lb;
+      const reps = numberCols(prev.reps ?? 10, { max: 100 });
+      const wt = numberCols(num(w0) || 0, { max: 1000, dec: "q" });
+      const unit = makeCol(["lb", "kg"], v => v, unit0 === "kg" ? 1 : 0, "unit");
+      form.append(wheelRow([...reps.cols, "×", ...wt.cols, unit]));
+      collect = () => ({ entered_weight: wt.get(), entered_unit: unit.value(), reps: reps.get() });
     }
     const warm = existing ? !!existing.warmup : !!ref?.warmup;
-    form.append(h(`<div class="chips"><button class="chip ${warm ? "on" : ""}" data-warm>Warm-up</button></div>`));
-    form.append(h(`<div><label>Notes</label><input data-k="notes" value="${esc(existing?.notes || "")}"></div>`));
-    const btns = h(`<div class="row" style="margin-top:14px;gap:10px"><button class="big ghost-big" data-cancel>Cancel</button><button class="big grow" data-save>${existing ? "Save" : "Add set"}</button></div>`);
-    const save = btns.querySelector("[data-save]");
-    btns.querySelector("[data-cancel]").onclick = closeSheet;
-    form.append(btns);
-    if (existing) {
-      const del = h(`<p style="text-align:center"><button class="danger trash" aria-label="Delete set"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button></p>`);
-      del.querySelector("button").onclick = async () => { if (!confirm("Delete this set?")) return; await api("DELETE", `/api/set/${existing.id}`); closeSheet(); showWorkout(w.id, w.date === today()); };
-      form.append(del);
-    }
-    requestAnimationFrame(() => wireWheels(form));
+    form.append(h(`<div class="row extra"><button type="button" class="chip ${warm ? "on" : ""}" data-warm>Warm-up</button><input data-k="notes" class="grow" placeholder="Notes" value="${esc(existing?.notes || "")}"></div>`));
     const wb = form.querySelector("[data-warm]"); wb.onclick = () => wb.classList.toggle("on");
-    save.onclick = async () => {
-      const v = k => form.querySelector(`[data-k="${k}"]`)?.value ?? "";
-      const out = { warmup: wb.classList.contains("on"), notes: v("notes") };
-      if (kind === "cardio") {
-        Object.assign(out, { duration_s: v("duration_min") === "" ? null : Math.round(Number(v("duration_min")) * 60) });
-        for (const k of ["distance_mi", "resistance", "incline", "calories", "avg_hr", "spm", "speed_mph"]) out[k] = v(k);
-      } else if (kind === "timed") {
-        Object.assign(out, { duration_s: v("duration_s"), entered_weight: v("weight"), entered_unit: "lb" });
-      } else {
-        Object.assign(out, { entered_weight: v("weight"), entered_unit: unit, reps: v("reps") });
-      }
-      save.disabled = true;
+    body.append(form);
+    // header actions: trash (when editing) and a check to save
+    const acts = $("#sheet-actions");
+    if (existing) {
+      const del = h(`<button class="ghost icon danger" aria-label="Delete set">${TRASH}</button>`);
+      del.onclick = async () => { if (!confirm("Delete this set?")) return; await api("DELETE", `/api/set/${existing.id}`); closeSheet(); showWorkout(w.id, w.date === today()); };
+      acts.append(del);
+    }
+    const ok = h(`<button class="icon ok" aria-label="Save">${CHECK}</button>`);
+    ok.onclick = async () => {
+      ok.disabled = true;
+      const out = { warmup: wb.classList.contains("on"), notes: form.querySelector('[data-k="notes"]').value, ...collect() };
       if (existing) await api("PUT", `/api/set/${existing.id}`, out);
       else await api("POST", "/api/set", { entry_id: e.id, ...out });
       closeSheet(); showWorkout(w.id, w.date === today());
     };
-    body.append(form);
-  });
+    acts.append(ok);
+  }, { dock: true });
+  // keep the move's card in view just above the panel, with the set being edited marked
+  const card = e._card;
+  if (card) {
+    card.querySelectorAll(".set").forEach((r, i) => r.classList.toggle("editing", i === n));
+    requestAnimationFrame(() => {
+      const ph = $(".sheet-card").offsetHeight;
+      document.body.style.paddingBottom = ph + 20 + "px";
+      const r = card.getBoundingClientRect();
+      window.scrollBy({ top: r.bottom - (innerHeight - ph - 8), behavior: "smooth" });
+    });
+  }
 }
 
 // ------------------------------------------------------------ add a move

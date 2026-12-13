@@ -65,14 +65,35 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:5px 4px;b
 button.trash{padding:10px 14px;display:inline-flex}
 .prior .row{padding:2px 0;font-size:15px}
 .prior .w{color:var(--warn);font-size:12px}
-.wheels{display:flex;gap:6px;position:relative}
-.wheels::after{content:"";position:absolute;left:0;right:0;top:40px;height:40px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--acc2);opacity:.45;border-radius:8px;pointer-events:none}
-.wheel{flex:1;height:120px;overflow:hidden;background:var(--card);border:1px solid var(--line);border-radius:12px;scrollbar-width:none;-webkit-mask-image:linear-gradient(rgba(0,0,0,.25),#000 40%,#000 60%,rgba(0,0,0,.25));mask-image:linear-gradient(rgba(0,0,0,.25),#000 40%,#000 60%,rgba(0,0,0,.25));touch-action:none;cursor:ns-resize}
 .wheel::-webkit-scrollbar{display:none}
-.wheel.frac{flex:0 0 58px}
-.wheel.frac.hund,.wheel.frac.tenth{flex:0 0 46px}
-.fields.three{grid-template-columns:1fr 1fr 1fr}
-.fields.three .wheel .it{font-size:17px}.fields.three .wheel .it.on{font-size:20px}
 .wheel .pad{height:40px}
 .wheel .it{height:40px;line-height:40px;text-align:center;scroll-snap-align:center;font-size:19px;color:var(--mute);font-variant-numeric:tabular-nums;user-select:none;-webkit-user-select:none}
 .wheel .it.on{color:var(--ink);font-weight:700;font-size:23px}
+.wheelrow{position:relative;isolation:isolate;display:flex;align-items:center;gap:2px;margin:4px 0 8px}
+.wheelrow::before{content:"";position:absolute;left:0;right:0;top:40px;height:40px;background:var(--chip);border-radius:10px;z-index:-1}
+.wheel{flex:1;height:120px;overflow:hidden;touch-action:none;cursor:ns-resize;-webkit-mask-image:linear-gradient(rgba(0,0,0,.3),#000 38%,#000 62%,rgba(0,0,0,.3));mask-image:linear-gradient(rgba(0,0,0,.3),#000 38%,#000 62%,rgba(0,0,0,.3))}
+.wheel.frac{flex:0 0 52px}.wheel.frac .it{text-align:left}
+.wheel.int .it{text-align:right;padding-right:2px}
+.wheel.unit{flex:0 0 48px}
+.wl{color:var(--mute);font-size:18px;padding:0 6px;white-space:pre}
+.sheet-head #sheet-actions{display:flex;gap:8px;align-items:center}
+#sheet-actions button.icon{width:44px;height:44px;padding:0;border-radius:50%;display:inline-flex;align-items:center;justify-content:center}
+#sheet-actions button.ghost.icon{background:var(--chip);color:var(--bad)}
+#sheet-actions button.ok{background:#3fae7a;color:#fff}
+#sheet-close .down{display:none}
+#sheet.dock{background:rgba(0,0,0,.12)}
+#sheet.dock .sheet-card{box-shadow:0 -6px 24px rgba(0,0,0,.35);border-top:1px solid var(--line)}
+#sheet.dock #sheet-back{display:none}
+#sheet.dock #sheet-close{order:-1}
+#sheet.dock #sheet-close .x{display:none}#sheet.dock #sheet-close .down{display:block}
+#sheet.dock #sheet-title{flex:1;margin-left:8px}
+.setform .extra{gap:10px;margin-top:2px}
+.setform .extra input{margin:0}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.tile{background:var(--card);color:var(--ink);border:1px solid var(--line);padding:6px 4px;display:flex;flex-direction:column;align-items:center;gap:2px;font-weight:400}
+.tile span{font-size:11.5px;color:var(--mute)}.tile b{font-size:15px}.tile small{font-size:11px;color:var(--mute);font-weight:400}
+.tile.on{border-color:var(--acc);background:var(--acc2)}
+.set .prior{font-size:12px;color:var(--mute);text-align:right;line-height:1.35;white-space:nowrap}
+.set{align-items:center}
+.set.todo{opacity:.6;border:1px dashed var(--line)}
+.set.editing{background:var(--acc2);opacity:1}
