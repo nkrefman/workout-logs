@@ -145,6 +145,7 @@ async function route() {
   document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.tab === (page || "today") || (page === "workout" && a.dataset.tab === "history")));
   $("#sub").textContent = "";
   closeSheet();
+  LAST_CACHE.clear();
   view.innerHTML = '<p class="mute">Loading…</p>';
   try {
     if (!META) META = await get("/api/meta");
@@ -216,7 +217,12 @@ function workoutList(ws) {
 }
 
 // ------------------------------------------------------------ one workout
-async function showWorkout(id, isToday) {
+// opts.anchor = entry id: after a save, keep that move's card where it was on screen (or bring a new move into view),
+// instead of the page jumping back to the top.
+async function showWorkout(id, isToday, opts = {}) {
+  const oldCard = opts.anchor && view.querySelector(`[data-entry="${opts.anchor}"]`);
+  const oldTop = oldCard ? oldCard.getBoundingClientRect().top : null;
+  const oldY = window.scrollY;
   const w = await get(`/api/workout/${id}`);
   const keys = [...w.badges.map(b => [`w:${b.k}`, b]), ...w.entries.flatMap(e => [...e.badges.map(b => [`e${e.id}:${b.k}`, b]),
     ...e.sets.flatMap(st => st.badges.map(b => [`s${st.id}:${b.k}`, b]))])];
@@ -225,32 +231,41 @@ async function showWorkout(id, isToday) {
   if (fresh.length) toast(`${BADGE_ICON[fresh[0][1].k] || "🏅"} ${fresh[0][1].label}! ${fresh[0][1].detail}`, 3500);
   $("#title").textContent = isToday ? "Today" : nice(w.date);
   $("#sub").textContent = "";   // the title (main muscle groups of the moves logged) is in the card below, where it can wrap
-  view.innerHTML = "";
+  const nodes = [];
   const head = h(`<div class="card"><div class="row"><b class="grow">${esc(w.title || "No moves yet")}</b><input type="date" style="width:auto" value="${w.date}"></div>${w.badges.length ? `<div class="bdgs">${badgeHtml(w.badges)}</div>` : ""}
     <textarea rows="2" placeholder="Notes for this workout" style="margin-top:8px">${esc(w.notes || "")}</textarea></div>`);
   const dateIn = head.querySelector("input"), notesIn = head.querySelector("textarea");
   notesIn.onchange = () => api("PUT", `/api/workout/${id}`, { notes: notesIn.value }).then(() => toast("Notes saved"));
   dateIn.onchange = () => api("PUT", `/api/workout/${id}`, { date: dateIn.value }).then(() => toast("Date changed"));
-  if (isToday && w.date === today()) view.append(await dueCard(w));
-  view.append(head);
-  for (const e of w.entries) view.append(moveCard(e, w));
+  if (isToday && w.date === today()) nodes.push(await dueCard(w));
+  nodes.push(head);
+  for (const e of w.entries) nodes.push(moveCard(e, w));
   const add = h(`<button class="big">+ Add move</button>`);
   add.onclick = () => addMove(w);
-  view.append(add);
+  nodes.push(add);
   const del = h(`<p style="text-align:center"><button class="danger">Delete this workout</button></p>`);
   del.querySelector("button").onclick = async () => {
     if (!confirm(`Delete the workout on ${nice(w.date)} with ${w.entries.length} moves? This can't be undone.`)) return;
     await api("DELETE", `/api/workout/${id}`); location.hash = "#/history";
   };
-  view.append(del);
+  nodes.push(del);
+  view.replaceChildren(...nodes);   // swap in one go, so the page never collapses to empty in between
+  if (opts.anchor || opts.keep) {
+    const card = opts.anchor && view.querySelector(`[data-entry="${opts.anchor}"]`);
+    if (card && oldTop != null) window.scrollBy(0, card.getBoundingClientRect().top - oldTop);
+    else if (card) window.scrollBy(0, card.getBoundingClientRect().top - $("header").offsetHeight - 8);   // a new move: show it under the header
+    else window.scrollTo(0, oldY);
+  }
+  return w;
 }
 
 // calendar → this move's past sessions; line chart → straight to its chart
 const HIST_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M7.5 13.5h2M11 13.5h2M14.5 13.5h2M7.5 17h2M11 17h2"/></svg>`;
 const CHART_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16"/><path d="M7.5 15l3.5-4 3 2.5 5-6"/></svg>`;
+const LAST_CACHE = new Map();   // /api/last answers for the workout on screen; cleared when navigating
 function moveCard(e, w) {
   const kind = kindOf(e);
-  const card = h(`<div class="card move"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="iconbtn hist" aria-label="${esc(e.display_name)} history" title="History">${HIST_ICON}</button><button class="iconbtn chart" aria-label="${esc(e.display_name)} chart" title="Chart">${CHART_ICON}</button><button class="soft addset">+ Set</button></div>
+  const card = h(`<div class="card move" data-entry="${e.id}"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="iconbtn hist" aria-label="${esc(e.display_name)} history" title="History">${HIST_ICON}</button><button class="iconbtn chart" aria-label="${esc(e.display_name)} chart" title="Chart">${CHART_ICON}</button><button class="soft addset">+ Set</button></div>
     <div>${groupBadge(e)}${e.badges?.length ? ` <span class="bdgs">${badgeHtml(e.badges)}</span>` : ""}</div><div>${moveTags(e)}</div><div class="sets"></div><div class="last"></div></div>`);
   e._card = card;
   const sets = card.querySelector(".sets");
@@ -263,7 +278,9 @@ function moveCard(e, w) {
   card.querySelector(".hist").onclick = () => moveHistory(e, w);
   card.querySelector(".chart").onclick = () => { chartState.focus = { movement: e.movement_id, key: setupKey(e) }; location.hash = `#/charts/${e.movement_id}`; };
   const q = new URLSearchParams({ exercise_id: e.exercise_id, implement: e.implement, brand: e.brand, model: e.model, options: JSON.stringify(e.options), before_workout: w.id });
-  get(`/api/last?${q}`).then(r => {
+  // last-time numbers are cached so a re-render after a save draws them at once (no jump while they load)
+  const lastUrl = `/api/last?${q}`;
+  const fill = r => {
     e.lastTime = r;
     const l = r.same, recent = r.recent || [];
     // beside each set: that set number from the last 3 times with this setup
@@ -278,10 +295,12 @@ function moveCard(e, w) {
     if (l) card.querySelector(".last").textContent = "";
     else if (r.any) card.querySelector(".last").textContent = `First time with this setup. Last ${r.any.display_name} (${equip(r.any) || "—"}, ${nice(r.any.date)}): ${setsLine(r.any)}`;
     else card.querySelector(".last").textContent = "First time.";
-  });
+  };
+  if (LAST_CACHE.has(lastUrl)) fill(LAST_CACHE.get(lastUrl));
+  else get(lastUrl).then(r => { LAST_CACHE.set(lastUrl, r); fill(r); });
   if (!e.sets.length) {
     const rm = h(`<button class="danger small">Remove move</button>`);
-    rm.onclick = async () => { await api("DELETE", `/api/entry/${e.id}`); showWorkout(w.id, w.date === today()); };
+    rm.onclick = async () => { await api("DELETE", `/api/entry/${e.id}`); showWorkout(w.id, w.date === today(), { keep: true }); };
     card.append(rm);
   }
   return card;
@@ -519,7 +538,7 @@ function setSheet(e, w, existing) {
     const acts = $("#sheet-actions");
     if (existing) {
       const del = h(`<button class="ghost icon danger" aria-label="Delete set">${TRASH}</button>`);
-      del.onclick = async () => { if (!confirm("Delete this set?")) return; await api("DELETE", `/api/set/${existing.id}`); closeSheet(); showWorkout(w.id, w.date === today()); };
+      del.onclick = async () => { if (!confirm("Delete this set?")) return; await api("DELETE", `/api/set/${existing.id}`); closeSheet(); showWorkout(w.id, w.date === today(), { anchor: e.id }); };
       acts.append(del);
     }
     const ok = h(`<button class="icon ok" aria-label="Save">${CHECK}</button>`);
@@ -528,7 +547,7 @@ function setSheet(e, w, existing) {
       const out = { warmup: wb.classList.contains("on"), notes: form.querySelector('[data-k="notes"]').value, ...collect() };
       if (existing) await api("PUT", `/api/set/${existing.id}`, out);
       else await api("POST", "/api/set", { entry_id: e.id, ...out });
-      closeSheet(); showWorkout(w.id, w.date === today());
+      closeSheet(); showWorkout(w.id, w.date === today(), { anchor: e.id });
     };
     acts.append(ok);
   }, { dock: true });
@@ -668,12 +687,11 @@ function pickSetup(body, m, x, w) {
 async function startEntry(w, c) {
   const r = await api("POST", "/api/entry", { workout_id: w.id, exercise_id: c.exercise_id, implement: c.implement || "", brand: c.brand || "", model: c.model || "", options: c.options || {} });
   closeSheet();
-  await showWorkout(w.id, w.date === today());
+  const fresh = await showWorkout(w.id, w.date === today(), { anchor: r.id });   // scrolls the new move into view
   if (r.existing) toast("Already in this workout, added below it");
-  const fresh = await get(`/api/workout/${w.id}`);
   const e = fresh.entries.find(x => x.id === r.id);
   const q = new URLSearchParams({ exercise_id: e.exercise_id, implement: e.implement, brand: e.brand, model: e.model, options: JSON.stringify(e.options), before_workout: w.id });
-  e.lastTime = await get(`/api/last?${q}`);
+  if (!e.lastTime) e.lastTime = await get(`/api/last?${q}`);
   setSheet(e, fresh);
 }
 
