@@ -143,9 +143,24 @@ $("#sheet-back").onclick = () => { if (sheet.stack.length > 1) { sheet.stack.pop
 $("#sheet").onclick = e => { if (e.target.id === "sheet") closeSheet(); };
 
 // ------------------------------------------------------------ router
+// Redraw a page without jumping back to the top: hold the page's height while it rebuilds, then return to where it was.
+async function keepScroll(draw) {
+  const y = window.scrollY;
+  view.style.minHeight = view.offsetHeight + "px";
+  try { await draw(); } finally { view.style.minHeight = ""; window.scrollTo(0, y); }
+}
+let lastPage = null;
 async function route() {
   const hash = location.hash.slice(1) || "/";
   const [, page, arg] = hash.split("/");
+  // another group or move on the Charts page: stay where you were on the page
+  if (page === "charts" && lastPage === "charts" && META) {
+    closeSheet();
+    try { await keepScroll(() => showCharts(arg ? decodeURIComponent(arg) : null)); }
+    catch (e) { view.innerHTML = `<p style="color:var(--bad)">${esc(e.message)}</p>`; }
+    return;
+  }
+  lastPage = page || "today";
   document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.tab === (page || "today") || (page === "workout" && a.dataset.tab === "history")));
   $("#sub").textContent = "";
   closeSheet();
@@ -254,6 +269,8 @@ async function showWorkout(id, isToday, opts = {}) {
   };
   nodes.push(del);
   view.replaceChildren(...nodes);   // swap in one go, so the page never collapses to empty in between
+  const touched = opts.anchor && w.entries.find(x => x.id === opts.anchor);
+  if (touched) makeChartActive(touched);
   if (opts.anchor || opts.keep) {
     const card = opts.anchor && view.querySelector(`[data-entry="${opts.anchor}"]`);
     if (card && oldTop != null) window.scrollBy(0, card.getBoundingClientRect().top - oldTop);
@@ -266,12 +283,19 @@ async function showWorkout(id, isToday, opts = {}) {
 // calendar → this move's past sessions; line chart → straight to its chart
 const HIST_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M7.5 13.5h2M11 13.5h2M14.5 13.5h2M7.5 17h2M11 17h2"/></svg>`;
 const CHART_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16"/><path d="M7.5 15l3.5-4 3 2.5 5-6"/></svg>`;
+// the move the Charts tab opens on: whichever move was last tapped or logged in Today or History
+function makeChartActive(e) {
+  chartState.movement = e.movement_id;
+  chartState.group = movement(e.movement_id).muscle_group_id;
+  chartState.focus = { movement: e.movement_id, key: setupKey(e) };   // its setup is drawn first
+}
 const LAST_CACHE = new Map();   // /api/last answers for the workout on screen; cleared when navigating
 function moveCard(e, w) {
   const kind = kindOf(e);
   const card = h(`<div class="card move" data-entry="${e.id}"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="iconbtn hist" aria-label="${esc(e.display_name)} history" title="History">${HIST_ICON}</button><button class="iconbtn chart" aria-label="${esc(e.display_name)} chart" title="Chart">${CHART_ICON}</button></div>
     <div>${groupBadge(e)}${e.badges?.length ? ` <span class="bdgs">${badgeHtml(e.badges)}</span>` : ""}</div><div>${moveTags(e)}</div><div class="sets"></div><button class="soft addset">+ Add set</button><div class="last"></div></div>`);
   e._card = card;
+  card.addEventListener("click", () => makeChartActive(e), true);   // any tap on the card, before its own handlers
   const sets = card.querySelector(".sets");
   e.sets.forEach((s, i) => {
     const row = h(`<div class="set"><span class="n">${i + 1}</span><span class="grow">${setText(s, kind)}${s.warmup ? ' <span class="w">warm-up</span>' : ""}${s.badges?.length ? `<br>${badgeHtml(s.badges)}` : ""}</span><span class="prior"></span></div>`);
@@ -280,7 +304,7 @@ function moveCard(e, w) {
   });
   card.querySelector(".addset").onclick = () => setSheet(e, w);
   card.querySelector(".hist").onclick = () => moveHistory(e, w);
-  card.querySelector(".chart").onclick = () => { chartState.focus = { movement: e.movement_id, key: setupKey(e) }; location.hash = `#/charts/${e.movement_id}`; };
+  card.querySelector(".chart").onclick = () => { location.hash = `#/charts/${e.movement_id}`; };   // already made active above
   const q = new URLSearchParams({ exercise_id: e.exercise_id, implement: e.implement, brand: e.brand, model: e.model, options: JSON.stringify(e.options), before_workout: w.id });
   // last-time numbers are cached so a re-render after a save draws them at once (no jump while they load)
   const lastUrl = `/api/last?${q}`;
@@ -827,7 +851,7 @@ async function showCharts(mid) {
   if (mid && String(mid).startsWith("g")) { chartState.movement = String(mid); chartState.group = +String(mid).slice(1); }
   else if (mid) { chartState.movement = +mid; chartState.group = movement(+mid).muscle_group_id; }
   if (chartState.gap == null) { const st = await get("/api/settings"); chartState.gap = st.chart_gap_days; chartState.range = st.chart_range; }
-  const pick = h(`<div></div>`);   // group and move pickers: below the chart once a move is chosen
+  const pick = h(`<div></div>`);   // group and move pickers, above the chart
   pick.append(h(`<div class="sec-label">Muscle group</div>`));
   const gchips = h(`<div class="chips"></div>`);
   for (const g of META.groups) {
@@ -863,7 +887,7 @@ async function showCharts(mid) {
   const mc = h(`<div class="chips"></div>`);
   for (const [k, label] of metrics) {
     const b = h(`<button class="chip sm ${chartState.metric === k ? "on" : ""}">${esc(label)}</button>`);
-    b.onclick = () => { chartState.metric = k; showCharts(chartState.movement); };
+    b.onclick = () => { chartState.metric = k; keepScroll(() => showCharts(chartState.movement)); };
     mc.append(b);
   }
   // ---- time range: shortcuts, plus From/To month-year spinners; the choice is saved as the new default
@@ -926,7 +950,7 @@ async function showCharts(mid) {
   const gc = h(`<div class="chips"></div>`);
   for (const [d, label] of GAPS) {
     const b = h(`<button class="chip sm ${chartState.gap === d ? "on" : ""}">${label}</button>`);
-    b.onclick = async () => { chartState.gap = d; await api("PUT", "/api/settings", { chart_gap_days: d }); showCharts(chartState.movement); };
+    b.onclick = async () => { chartState.gap = d; await api("PUT", "/api/settings", { chart_gap_days: d }); keepScroll(() => showCharts(chartState.movement)); };
     gc.append(b);
   }
   // ---- sets: pick set numbers (none picked = all) and/or one line per set number
@@ -948,12 +972,13 @@ async function showCharts(mid) {
   };
   drawSets();
   const body = h(`<div></div>`);
-  // chart first, then the options that change it, then the group/move pickers
+  // the group/move pickers, then the chart, then the options that change what it shows
   card.append(h(`<div class="sec-label">Measure</div>`), mc);
   if (maxSet > 1 && (kind === "strength" || kind === "timed")) card.append(h(`<div class="sec-label">Sets</div>`), sc);
   card.append(h(`<div class="sec-label">Time range</div>`), rc, rangeBox, h(`<div class="sec-label">Connect dots within</div>`), gc);
-  view.append(h(`<div class="card"></div>`), card, h(`<hr class="divider">`), pick);
-  view.firstElementChild.append(body);
+  const chartCard = h(`<div class="card"></div>`);
+  chartCard.append(body);
+  view.append(pick, chartCard, card);
   view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged in the time range are shown (plus the setup you came from, if you tapped a move's chart button); tap any setup in the list to show or hide it. Warm-up sets are left out, so the "1st" set is the first working set. "Split by set" draws one line per set number. Dots further apart than "Connect dots within" aren't joined.</p>`));
 
   function renderBody() {
