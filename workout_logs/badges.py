@@ -8,6 +8,10 @@ Set badges     heaviest (strength), rep_pr (more reps at a weight than ever at t
                longest / farthest / fastest (cardio, timed holds)
 Move badges    volume_pr (most weight x reps in one session), nth (10th, 25th, 50th, 100th... time doing the move)
 Workout badges nth_workout (100th, 200th...), streak (weeks in a row with a workout), comeback (first after 2+ weeks off)
+
+Records have a time frame: "all-time" when nothing earlier with the setup was as good, otherwise the best in
+N years, where N is the whole number of years since the last session that was as good (1 year at least).
+A record badge carries "yrs": 0 for all-time, else N.
 """
 import datetime as dt
 import json
@@ -20,8 +24,44 @@ COMEBACK_DAYS = 14
 FASTEST_MIN_S = 600    # pace records only for cardio sessions of 10 minutes or more
 
 
-def badge(kind, label, detail=""):
-    return {"k": kind, "label": label, "detail": detail}
+def badge(kind, label, detail="", yrs=None):
+    b = {"k": kind, "label": label, "detail": detail}
+    if yrs is not None:
+        b["yrs"] = yrs
+    return b
+
+
+def standing(hist, d, v, min_prior=MIN_PRIOR):
+    """hist: earlier (date, value) pairs, oldest first. If v beats every value within some window, return
+    (years, best before in that window), years 0 = all-time; None when it's not a record (or too few sessions)."""
+    if not v:
+        return None
+    block = next((dd for dd, x in reversed(hist) if x >= v), None)
+    if block is None:
+        years, win = 0, [x for _, x in hist]
+    else:
+        years = int((d - block).days // 365.25)
+        if years < 1:
+            return None
+        cutoff = d - dt.timedelta(days=int(years * 365.25))
+        win = [x for dd, x in hist if dd > cutoff]
+    win = [x for x in win if x]
+    if len(win) < min_prior:
+        return None
+    return years, max(win)
+
+
+def frame(years):
+    return "all-time" if years == 0 else f"{years} yr"
+
+
+def frame_long(years):
+    return "best ever" if years == 0 else f"best in {years} year{'s' if years > 1 else ''}"
+
+
+def record(kind, label, st, now, before):
+    years, _ = st
+    return badge(kind, f"{label} · {frame(years)}", f"{frame_long(years)}: {now} (before: {before})", years)
 
 
 def num(x):
@@ -42,7 +82,8 @@ def compute(con):
         if not workouts or workouts[-1]["id"] != wid:
             workouts.append({"id": wid, "date": date, "entries": []})
         if eid not in entries:
-            entries[eid] = {"id": eid, "setup": (xid, imp, brand, model, opts), "movement": mid, "kind": kind, "sets": []}
+            entries[eid] = {"id": eid, "setup": (xid, imp, brand, model, opts), "movement": mid, "kind": kind, "sets": [],
+                            "d": dt.date.fromisoformat(date)}
             workouts[-1]["entries"].append(entries[eid])
         if sid is not None:
             # pos = set number as shown in the app (warm-ups count towards the numbering, but never earn badges)
@@ -79,45 +120,49 @@ def compute(con):
         for e in w["entries"]:
             if not e["sets"]:
                 continue
-            rec = setup.setdefault(e["setup"], {"n": 0, "heaviest": 0, "reps_at": {}, "volume": 0, "longest": 0, "farthest": 0, "fastest": 0,
-                                                "at_pos": {}})
+            # earlier sessions of this setup, oldest first: (date, value) lists per record type
+            rec = setup.setdefault(e["setup"], {"n": 0, "top": [], "vol": [], "sets": [], "pos": {}, "longest": [], "farthest": [], "fastest": []})
             eb, sb = [], {}
-            enough = rec["n"] >= MIN_PRIOR
+            day = e["d"]
             if e["kind"] == "strength":
                 top = max(e["sets"], key=lambda s: s["w"])
-                if enough and top["w"] > rec["heaviest"] > 0:
-                    sb.setdefault(top["id"], []).append(badge("heaviest", "Heaviest", f"best before: {num(rec['heaviest'])} lb"))
-                # rep record: most reps at this weight or heavier, over earlier sessions (heaviest set excluded above)
+                st = standing(rec["top"], day, top["w"])
+                if st:
+                    sb.setdefault(top["id"], []).append(record("heaviest", "Heaviest", st, f"{num(top['w'])} lb", f"{num(st[1])} lb"))
+                # rep record: more reps than any earlier set at this weight or heavier; the best-standing set wins
                 best = None
                 for s in e["sets"]:
                     if not s["r"] or not s["w"] or s["id"] in sb:
                         continue
-                    prev = max((r for wt, r in rec["reps_at"].items() if wt >= s["w"]), default=0)
-                    if enough and prev and s["r"] > prev and (best is None or s["w"] > best[0]["w"]):
-                        best = (s, prev)
+                    st = standing([(dd, r) for dd, w2, r in rec["sets"] if w2 >= s["w"]], day, s["r"])
+                    if st and (best is None or (st[0] == 0, st[0]) > (best[1][0] == 0, best[1][0])
+                               or ((st[0] == 0, st[0]) == (best[1][0] == 0, best[1][0]) and s["w"] > best[0]["w"])):
+                        best = (s, st)
                 if best:
-                    sb.setdefault(best[0]["id"], []).append(badge("rep_pr", "Rep record", f"{best[0]['r']} reps at {num(best[0]['w'])} lb (best before: {best[1]})"))
-                # hot set: heavier than any earlier set with the same number (skipped when it's already the Heaviest)
+                    s, st = best
+                    sb.setdefault(s["id"], []).append(record("rep_pr", "Rep record", st, f"{s['r']} reps at {num(s['w'])} lb", f"{st[1]} reps"))
+                # hot set: heavier than any earlier set with the same number (skipped when it already has a badge)
                 for s in e["sets"]:
-                    prev = rec["at_pos"].get(s["pos"])
-                    if s["w"] and prev and prev["n"] >= MIN_PRIOR and s["w"] > prev["w"] and s["id"] not in sb:
-                        label = "Hot start" if s["pos"] == 1 else "Hot set"
-                        sb.setdefault(s["id"], []).append(badge("hot_set", label, f"heaviest set {s['pos']} yet: {num(s['w'])} lb (best before: {num(prev['w'])})"))
+                    if s["id"] in sb or not s["w"]:
+                        continue
+                    st = standing(rec["pos"].get(s["pos"], []), day, s["w"])
+                    if st:
+                        sb.setdefault(s["id"], []).append(record("hot_set", "Hot start" if s["pos"] == 1 else "Hot set", st,
+                                                                 f"set {s['pos']} at {num(s['w'])} lb", f"{num(st[1])} lb"))
+                vol = sum(s["w"] * s["r"] for s in e["sets"])
+                st = standing(rec["vol"], day, vol, MIN_PRIOR_VOLUME)
+                if st:
+                    eb.append(record("volume_pr", "Volume record", st, f"{num(round(vol))} lb moved", f"{num(round(st[1]))} lb"))
+                rec["top"].append((day, top["w"]))
+                rec["vol"].append((day, vol))
                 for s in e["sets"]:
                     if s["w"]:
-                        p = rec["at_pos"].setdefault(s["pos"], {"w": 0, "n": 0})
-                        p["w"], p["n"] = max(p["w"], s["w"]), p["n"] + 1
-                vol = sum(s["w"] * s["r"] for s in e["sets"])
-                if rec["n"] >= MIN_PRIOR_VOLUME and vol > rec["volume"] > 0:
-                    eb.append(badge("volume_pr", "Volume record", f"{num(round(vol))} lb moved (best before: {num(round(rec['volume']))})"))
-                rec["heaviest"] = max(rec["heaviest"], top["w"])
-                rec["volume"] = max(rec["volume"], vol)
-                for s in e["sets"]:
+                        rec["pos"].setdefault(s["pos"], []).append((day, s["w"]))
                     if s["w"] and s["r"]:
-                        rec["reps_at"][s["w"]] = max(rec["reps_at"].get(s["w"], 0), s["r"])
+                        rec["sets"].append((day, s["w"], s["r"]))
             else:
                 # cardio and timed holds: longest, plus farthest and fastest for cardio
-                checks = [("longest", "Longest", lambda s: s["d"], lambda v: f"{num(round(v / 60, 1))} min")]
+                checks = [("longest", "Longest", lambda s: s["d"], lambda v: f"{int(v) // 60}:{int(v) % 60:02d}")]
                 if e["kind"] == "cardio":
                     checks += [("farthest", "Farthest", lambda s: s["mi"], lambda v: f"{num(round(v, 2))} mi"),
                                ("fastest", "Fastest", lambda s: s["mi"] * 3600 / s["d"] if s["d"] >= FASTEST_MIN_S and s["mi"] else 0,
@@ -125,9 +170,10 @@ def compute(con):
                 for k, label, val, fmt in checks:
                     top = max(e["sets"], key=val)
                     v = val(top)
-                    if enough and v > rec[k] > 0:
-                        sb.setdefault(top["id"], []).append(badge(k, label, f"{fmt(v)} (best before: {fmt(rec[k])})"))
-                    rec[k] = max(rec[k], v)
+                    st = standing(rec[k], day, v)
+                    if st:
+                        sb.setdefault(top["id"], []).append(record(k, label, st, fmt(v), fmt(st[1])))
+                    rec[k].append((day, v))
             rec["n"] += 1
             move_count[e["movement"]] = move_count.get(e["movement"], 0) + 1
             if move_count[e["movement"]] in MOVE_MILESTONES:

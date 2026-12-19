@@ -142,3 +142,5 @@ button.trash{padding:10px 14px;display:inline-flex}
 
 /* add-set button under the last set of a move */
 .move .addset{display:block;width:100%;margin-top:8px;padding:10px;font-weight:700}
+/* records within N years (not all-time) are silver; all-time stays gold */
+:root .bdg.bdg-yr,:root:not([data-theme=light]) .bdg.bdg-yr{background:color-mix(in srgb,var(--mute) 22%,transparent);color:var(--ink)}
