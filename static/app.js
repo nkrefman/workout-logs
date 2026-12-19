@@ -85,11 +85,15 @@ function movement(id) { return META.movements.find(m => m.id === id); }
 function exercisesOf(mid) { return META.exercises.filter(x => x.movement_id === mid); }
 function kindOf(e) { return e.kind || movement(e.movement_id)?.kind || "strength"; }
 function mins(s) { return s == null ? "" : num(s / 60); }
+// cardio time as minutes:seconds, e.g. 20:30
+function mmss(s) { if (s == null || s === "") return ""; s = Math.round(Number(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+// a chart value as text (time metrics in m:ss)
+function metricText(metric, v) { return metric === "duration_min" ? mmss(v * 60) : num(v); }
 
 function setText(s, kind) {
   const bits = [];
   if (kind === "cardio") {
-    if (s.duration_s) bits.push(`${mins(s.duration_s)} min`);
+    if (s.duration_s) bits.push(`${mmss(s.duration_s)} min`);
     if (s.distance_mi) bits.push(`${num(s.distance_mi)} mi`);
     if (s.resistance != null) bits.push(`level ${num(s.resistance)}`);
     if (s.incline != null) bits.push(`incline ${num(s.incline)}`);
@@ -111,7 +115,7 @@ function setText(s, kind) {
 }
 function shortDate(d) { const [y, m, dd] = d.split("-"); return `${+m}/${+dd}/${y.slice(2)}`; }
 function shortSet(s, kind) {
-  if (kind === "cardio") return [s.duration_s ? `${mins(s.duration_s)} min` : "", s.distance_mi ? `${num(s.distance_mi)} mi` : ""].filter(Boolean).join(" · ") || "—";
+  if (kind === "cardio") return [s.duration_s ? `${mmss(s.duration_s)}` : "", s.distance_mi ? `${num(s.distance_mi)} mi` : ""].filter(Boolean).join(" · ") || "—";
   if (kind === "timed") return `${s.duration_s ?? "—"} s${s.weight_lb ? ` +${num(s.weight_lb)}` : ""}`;
   const wt = s.entered_unit === "kg" ? `${num(s.entered_weight)}kg` : `${num(s.weight_lb)}`;
   return `${s.reps ?? "—"}×${wt}${s.warmup ? " w" : ""}`;
@@ -468,7 +472,7 @@ function spin(c) {
 const TRASH = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
 const CHECK = `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
 const CARDIO_FIELDS = [
-  { k: "duration_min", label: "Time", unit: "min", max: 240, dec: "q" },
+  { k: "duration_s", label: "Time", unit: "", max: 240, time: true },
   { k: "distance_mi", label: "Distance", unit: "mi", max: 40, dec: "hund" },
   { k: "resistance", label: "Level", unit: "", max: 40 },
   { k: "incline", label: "Incline", unit: "", max: 30, step: 0.5 },
@@ -490,7 +494,7 @@ function setSheet(e, w, existing) {
     const form = h(`<div class="setform"></div>`);
     if (kind === "cardio") {
       const vals = {
-        duration_min: mins(prev.duration_s), resistance: num(prev.resistance), incline: num(prev.incline),
+        duration_s: prev.duration_s ?? "", resistance: num(prev.resistance), incline: num(prev.incline),
         ...Object.fromEntries(["distance_mi", "calories", "avg_hr", "spm", "speed_mph"].map(k => [k, existing ? num(existing[k]) : ""])),
       };
       const tiles = h(`<div class="tiles"></div>`), spot = h(`<div></div>`);
@@ -498,6 +502,15 @@ function setSheet(e, w, existing) {
       const show = f => {
         cur = f;
         tiles.querySelectorAll(".tile").forEach(t => t.classList.toggle("on", t.dataset.k === f.k));
+        if (f.time) {   // minutes + seconds columns
+          const v = vals[f.k], blankNow = v === "" || v == null;
+          const cm = makeCol(range(0, f.max, 1, true), x => x === "" ? "—" : x, blankNow ? 0 : Math.floor(v / 60) + 1, "int");
+          const cs = makeCol(range(0, 59), x => String(x).padStart(2, "0"), blankNow ? 0 : Math.round(v) % 60, "int");
+          const upd = () => { vals[f.k] = cm.value() === "" ? "" : cm.value() * 60 + cs.value(); drawTiles(); };
+          cm.onchange = cs.onchange = upd;
+          spot.replaceChildren(wheelRow([cm, "min", cs, "sec"]));
+          return;
+        }
         const nc = numberCols(vals[f.k], { ...f, blank: true });
         nc.onchange(() => { vals[f.k] = nc.get(); drawTiles(); });
         spot.replaceChildren(wheelRow([...nc.cols, f.unit || " "]));
@@ -505,14 +518,14 @@ function setSheet(e, w, existing) {
       const drawTiles = () => {
         tiles.innerHTML = "";
         for (const f of CARDIO_FIELDS) {
-          const t = h(`<button type="button" class="tile ${cur === f ? "on" : ""}" data-k="${f.k}"><span>${f.label}</span><b>${vals[f.k] === "" ? "—" : esc(vals[f.k]) + (f.unit ? ` <small>${f.unit}</small>` : "")}</b></button>`);
+          const t = h(`<button type="button" class="tile ${cur === f ? "on" : ""}" data-k="${f.k}"><span>${f.label}</span><b>${vals[f.k] === "" ? "—" : f.time ? mmss(vals[f.k]) : esc(vals[f.k]) + (f.unit ? ` <small>${f.unit}</small>` : "")}</b></button>`);
           t.onclick = () => show(f);
           tiles.append(t);
         }
       };
       drawTiles(); form.append(tiles, spot); show(CARDIO_FIELDS[0]);
       collect = () => {
-        const out = { duration_s: vals.duration_min === "" ? null : Math.round(Number(vals.duration_min) * 60) };
+        const out = { duration_s: vals.duration_s === "" ? null : Math.round(Number(vals.duration_s)) };
         for (const f of CARDIO_FIELDS.slice(1)) out[f.k] = vals[f.k];
         return out;
       };
@@ -719,10 +732,10 @@ async function showHistory() {
 const COLORS = ["#f97316", "#38bdf8", "#84cc16", "#d946ef", "#eab308", "#f43f5e", "#14b8a6", "#8b5cf6", "#94a3b8", "#fb7185"];   // orange first, to match the accent
 const METRICS = {
   strength: [["est_1rm", "Est. 1-rep max (lb)"], ["top_weight", "Heaviest set (lb)"], ["volume", "Volume (lb × reps)"], ["reps", "Total reps"]],
-  cardio: [["duration_min", "Minutes"], ["resistance", "Resistance level"], ["distance_mi", "Distance (mi)"], ["mph", "Speed (mph)"], ["calories", "Calories"]],
+  cardio: [["duration_min", "Time (min:sec)"], ["resistance", "Resistance level"], ["distance_mi", "Distance (mi)"], ["mph", "Speed (mph)"], ["calories", "Calories"]],
   timed: [["duration_s", "Seconds"]],
   group: [["volume", "Volume (lb × reps)"], ["reps", "Total reps"], ["sets", "Sets"]],
-  group_cardio: [["duration_min", "Minutes"], ["distance_mi", "Distance (mi)"], ["calories", "Calories"], ["sets", "Sessions"]],
+  group_cardio: [["duration_min", "Time (min:sec)"], ["distance_mi", "Distance (mi)"], ["calories", "Calories"], ["sets", "Sessions"]],
 };
 const chartState = { group: null, movement: null, metric: null, range: null, shown: new Map(), editing: null,
   gap: null };   // days between points before the line breaks; loaded from data/settings.json
@@ -865,7 +878,7 @@ async function showCharts(mid) {
     const leg = h(`<div class="legend"></div>`);
     series.forEach((s, i) => {
       const best = Math.max(...s.pts.map(p => p[chartState.metric]));
-      const b = h(`<button class="${visible(s, i) ? "" : "off"}"><span class="sw" style="background:${s.color}"></span><span class="grow">${esc(s.display_name)}<br><span class="mute small">${esc(String(s.kind).startsWith("group") ? "every move with this as its main group" : setupText(s) || "—")}</span></span><span class="mute small" style="text-align:right">${s.pts.length} days<br>best ${num(best)}</span></button>`);
+      const b = h(`<button class="${visible(s, i) ? "" : "off"}"><span class="sw" style="background:${s.color}"></span><span class="grow">${esc(s.display_name)}<br><span class="mute small">${esc(String(s.kind).startsWith("group") ? "every move with this as its main group" : setupText(s) || "—")}</span></span><span class="mute small" style="text-align:right">${s.pts.length} days<br>best ${metricText(chartState.metric, best)}</span></button>`);
       b.onclick = () => { chartState.shown.set(s.key, !visible(s, i)); renderBody(); };
       leg.append(b);
     });
@@ -927,7 +940,7 @@ function drawChart(series, readout) {
     }
     if (!best) return;
     const c = svgEl.querySelector("#cursor"); c.setAttribute("x1", X(t(best.p.date))); c.setAttribute("x2", X(t(best.p.date))); c.setAttribute("opacity", ".3");
-    readout.innerHTML = `<span class="sw" style="display:inline-block;vertical-align:-2px;background:${best.s.color}"></span> <b>${num(best.p[metric])}</b> · ${esc(nice(best.p.date))} · ${esc(best.s.display_name)} ${esc(equip(best.s))} · <a href="#/workout/${best.p.workout_id}">open workout</a>`;
+    readout.innerHTML = `<span class="sw" style="display:inline-block;vertical-align:-2px;background:${best.s.color}"></span> <b>${metricText(metric, best.p[metric])}</b> · ${esc(nice(best.p.date))} · ${esc(best.s.display_name)} ${esc(equip(best.s))} · <a href="#/workout/${best.p.workout_id}">open workout</a>`;
   });
   return el;
 }

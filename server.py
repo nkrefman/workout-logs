@@ -249,7 +249,7 @@ def history(q):
         if e["kind"] == "cardio":
             dur = sum(s["duration_s"] or 0 for s in work)
             dist = sum(s["distance_mi"] or 0 for s in work)
-            p.update(duration_min=round(dur / 60, 1) if dur else None, distance_mi=round(dist, 2) if dist else None,
+            p.update(duration_min=round(dur / 60, 4) if dur else None, distance_mi=round(dist, 2) if dist else None,
                      pace_min_mi=round(dur / 60 / dist, 2) if dur and dist else None,
                      mph=round(dist / (dur / 3600), 2) if dur and dist else None,
                      resistance=max((s["resistance"] for s in work if s["resistance"] is not None), default=None),
@@ -295,7 +295,7 @@ def group_history(q):
     for d in days.values():
         pts.append({"date": d["date"], "workout_id": d["workout_id"], "moves": len(d["moves"]), "sets": d["sets"] or None,
                     "volume": round(d["volume"]) or None, "reps": d["reps"] or None,
-                    "duration_min": round(d["secs"] / 60, 1) or None, "distance_mi": round(d["dist"], 2) or None,
+                    "duration_min": round(d["secs"] / 60, 4) or None, "distance_mi": round(d["dist"], 2) or None,
                     "calories": round(d["cal"]) or None})
     kind = "group_cardio" if g["name"] == "Cardio" else "group"
     series = [{"display_name": f"All {g['name']} moves", "mode": "", "implement": "", "brand": "", "model": "",
