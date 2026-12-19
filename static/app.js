@@ -269,8 +269,8 @@ const CHART_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" 
 const LAST_CACHE = new Map();   // /api/last answers for the workout on screen; cleared when navigating
 function moveCard(e, w) {
   const kind = kindOf(e);
-  const card = h(`<div class="card move" data-entry="${e.id}"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="iconbtn hist" aria-label="${esc(e.display_name)} history" title="History">${HIST_ICON}</button><button class="iconbtn chart" aria-label="${esc(e.display_name)} chart" title="Chart">${CHART_ICON}</button><button class="soft addset">+ Set</button></div>
-    <div>${groupBadge(e)}${e.badges?.length ? ` <span class="bdgs">${badgeHtml(e.badges)}</span>` : ""}</div><div>${moveTags(e)}</div><div class="sets"></div><div class="last"></div></div>`);
+  const card = h(`<div class="card move" data-entry="${e.id}"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="iconbtn hist" aria-label="${esc(e.display_name)} history" title="History">${HIST_ICON}</button><button class="iconbtn chart" aria-label="${esc(e.display_name)} chart" title="Chart">${CHART_ICON}</button></div>
+    <div>${groupBadge(e)}${e.badges?.length ? ` <span class="bdgs">${badgeHtml(e.badges)}</span>` : ""}</div><div>${moveTags(e)}</div><div class="sets"></div><button class="soft addset">+ Add set</button><div class="last"></div></div>`);
   e._card = card;
   const sets = card.querySelector(".sets");
   e.sets.forEach((s, i) => {

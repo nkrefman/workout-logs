@@ -139,3 +139,6 @@ button.trash{padding:10px 14px;display:inline-flex}
 .calday.has{background:var(--chip);color:var(--ink);font-weight:700;cursor:pointer}
 .calday.today{outline:2px solid var(--acc);outline-offset:-2px}
 .calday i{display:flex;gap:2px;height:6px}.calday i b{width:6px;height:6px;border-radius:50%}
+
+/* add-set button under the last set of a move */
+.move .addset{display:block;width:100%;margin-top:8px;padding:10px;font-weight:700}
