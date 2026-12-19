@@ -258,12 +258,15 @@ def history(q):
                      calories=sum(s["calories"] or 0 for s in work) or None)
         elif e["kind"] == "timed":
             p.update(duration_s=max((s["duration_s"] or 0 for s in work), default=None))
+            # each working set in order (warm-ups left out), so the chart can pick or split by set number
+            p["by_set"] = [{"duration_s": s["duration_s"]} for s in e["sets"] if not s["warmup"]]
         else:
             ws = [s for s in work if s["reps"]]
             p.update(top_weight=max((s["weight_lb"] or 0 for s in ws), default=None),
                      est_1rm=round(max(((s["weight_lb"] or 0) * (1 + s["reps"] / 30) for s in ws), default=0), 1) or None,
                      volume=round(sum((s["weight_lb"] or 0) * s["reps"] for s in ws)) or None,
                      reps=sum(s["reps"] for s in ws) or None)
+            p["by_set"] = [{"w": s["weight_lb"] or 0, "r": s["reps"] or 0} for s in e["sets"] if not s["warmup"]]
         s = series.setdefault(key, {"display_name": e["display_name"], "mode": e["mode"], "implement": e["implement"],
                                     "brand": e["brand"], "model": e["model"], "options": e["options"],
                                     "kind": e["kind"], "points": []})

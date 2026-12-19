@@ -786,9 +786,38 @@ const METRICS = {
   group_cardio: [["duration_min", "Time (min:sec)"], ["distance_mi", "Distance (mi)"], ["calories", "Calories"], ["sets", "Sessions"]],
 };
 const chartState = { group: null, movement: null, metric: null, range: null, shown: new Map(), editing: null,
+  setNos: [], split: false,   // which working-set numbers to use ([] = all), and one line per set number
   gap: null };   // days between points before the line breaks; loaded from data/settings.json
 const GAPS = [[31, "1 month"], [92, "3 months"], [183, "6 months"], [365, "1 year"], [100000, "Always"]];
 const setupKey = s => JSON.stringify([s.display_name, equip(s), s.options]);   // one chart line per setup
+const ORD = n => n + (n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th");
+// a day's measures from some of its working sets (by_set entries)
+function setMetrics(list, kind) {
+  if (kind === "timed") return { duration_s: list.length ? Math.max(...list.map(x => x.duration_s || 0)) || null : null };
+  const ws = list.filter(x => x.r);
+  if (!ws.length) return { top_weight: null, est_1rm: null, volume: null, reps: null };
+  return { top_weight: Math.max(...ws.map(x => x.w)) || null, est_1rm: +Math.max(...ws.map(x => x.w * (1 + x.r / 30))).toFixed(1) || null,
+           volume: Math.round(ws.reduce((a, x) => a + x.w * x.r, 0)) || null, reps: ws.reduce((a, x) => a + x.r, 0) || null };
+}
+// apply the set-number filter / split to the server's series
+function bySetSeries(series, kind) {
+  const nos = chartState.setNos;
+  if (!(kind === "strength" || kind === "timed") || (!nos.length && !chartState.split)) return series;
+  const out = [];
+  for (const s of series) {
+    if (!chartState.split) {
+      out.push({ ...s, points: s.points.map(p => ({ ...p, ...setMetrics((p.by_set || []).filter((_, i) => nos.includes(i + 1)), kind) })) });
+      continue;
+    }
+    const most = Math.max(0, ...s.points.map(p => (p.by_set || []).length));
+    for (let n = 1; n <= most; n++) {
+      if (nos.length && !nos.includes(n)) continue;
+      const pts = s.points.filter(p => (p.by_set || []).length >= n).map(p => ({ ...p, ...setMetrics([p.by_set[n - 1]], kind) }));
+      if (pts.length) out.push({ ...s, setNo: n, points: pts });
+    }
+  }
+  return out;
+}
 const DEFAULT_LINES = 4;   // the most-logged setups are shown; the rest start hidden
 
 async function showCharts(mid) {
@@ -900,13 +929,32 @@ async function showCharts(mid) {
     b.onclick = async () => { chartState.gap = d; await api("PUT", "/api/settings", { chart_gap_days: d }); showCharts(chartState.movement); };
     gc.append(b);
   }
+  // ---- sets: pick set numbers (none picked = all) and/or one line per set number
+  const sc = h(`<div class="chips"></div>`);
+  const maxSet = Math.min(10, Math.max(0, ...data.series.flatMap(s => s.points.map(p => (p.by_set || []).length))));
+  const drawSets = () => {
+    sc.innerHTML = "";
+    const all = h(`<button class="chip sm ${chartState.setNos.length ? "" : "on"}">All sets</button>`);
+    all.onclick = () => { chartState.setNos = []; drawSets(); renderBody(); };
+    sc.append(all);
+    for (let n = 1; n <= maxSet; n++) {
+      const b = h(`<button class="chip sm ${chartState.setNos.includes(n) ? "on" : ""}">${ORD(n)}</button>`);
+      b.onclick = () => { const on = chartState.setNos.includes(n); chartState.setNos = on ? chartState.setNos.filter(x => x !== n) : [...chartState.setNos, n].sort((a, b) => a - b); drawSets(); renderBody(); };
+      sc.append(b);
+    }
+    const sp = h(`<button class="chip sm ${chartState.split ? "on" : ""}" style="margin-left:auto">Split by set</button>`);
+    sp.onclick = () => { chartState.split = !chartState.split; drawSets(); renderBody(); };
+    sc.append(sp);
+  };
+  drawSets();
   const body = h(`<div></div>`);
   // chart first, then the options that change it, then the group/move pickers
-  card.append(h(`<div class="sec-label">Measure</div>`), mc, h(`<div class="sec-label">Time range</div>`), rc, rangeBox,
-    h(`<div class="sec-label">Connect dots within</div>`), gc);
+  card.append(h(`<div class="sec-label">Measure</div>`), mc);
+  if (maxSet > 1 && (kind === "strength" || kind === "timed")) card.append(h(`<div class="sec-label">Sets</div>`), sc);
+  card.append(h(`<div class="sec-label">Time range</div>`), rc, rangeBox, h(`<div class="sec-label">Connect dots within</div>`), gc);
   view.append(h(`<div class="card"></div>`), card, h(`<hr class="divider">`), pick);
   view.firstElementChild.append(body);
-  view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged in the time range are shown (plus the setup you came from, if you tapped a move's chart button); tap any setup in the list to show or hide it. Warm-up sets are left out. Dots further apart than "Connect dots within" aren't joined.</p>`));
+  view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged in the time range are shown (plus the setup you came from, if you tapped a move's chart button); tap any setup in the list to show or hide it. Warm-up sets are left out, so the "1st" set is the first working set. "Split by set" draws one line per set number. Dots further apart than "Connect dots within" aren't joined.</p>`));
 
   function renderBody() {
     body.innerHTML = "";
@@ -914,19 +962,23 @@ async function showCharts(mid) {
     const inRange = p => p.date >= since && p.date <= until;
     // rank setups by days logged within the range; a setup opened from a move card goes first
     const focus = chartState.focus?.movement === chartState.movement ? chartState.focus.key : null;
-    const series = data.series.map(s => ({ ...s, key: setupKey(s), pts: s.points.filter(p => inRange(p) && p[chartState.metric] != null) }))
+    const src = bySetSeries(data.series, kind);
+    // when split by set, the setups keep their usual order (most days first) and their sets follow in number order
+    const setupDays = {};
+    for (const s of data.series) setupDays[setupKey(s)] = s.points.filter(inRange).length;
+    const series = src.map(s => ({ ...s, setup: setupKey(s), key: setupKey(s) + (s.setNo ? `#${s.setNo}` : ""), pts: s.points.filter(p => inRange(p) && p[chartState.metric] != null) }))
       .filter(s => s.pts.length)
-      .sort((a, b) => (b.key === focus) - (a.key === focus) || b.pts.length - a.pts.length || a.display_name.localeCompare(b.display_name))
+      .sort((a, b) => (b.setup === focus) - (a.setup === focus) || setupDays[b.setup] - setupDays[a.setup] || a.display_name.localeCompare(b.display_name) || a.setup.localeCompare(b.setup) || (a.setNo || 0) - (b.setNo || 0))
       .map((s, i) => ({ ...s, color: COLORS[i % COLORS.length] }));
     if (!series.length) { body.append(h(`<p class="mute">Nothing recorded for this measure in this range.</p>`)); return; }
     const readout = h(`<div class="small" style="min-height:20px;margin-top:6px">Tap the chart to read a point.</div>`);
-    const extra = series.some(x => x.key === focus) ? 1 : 0;   // the setup you came from is shown on top of the usual ones
+    const extra = series.some(x => x.setup === focus) ? 1 : 0;   // the setup you came from is shown on top of the usual ones
     const visible = (s, i) => chartState.shown.has(s.key) ? chartState.shown.get(s.key) : i < DEFAULT_LINES + extra;
     body.append(drawChart(series.filter(visible), readout), readout);
     const leg = h(`<div class="legend"></div>`);
     series.forEach((s, i) => {
       const best = Math.max(...s.pts.map(p => p[chartState.metric]));
-      const b = h(`<button class="${visible(s, i) ? "" : "off"}"><span class="sw" style="background:${s.color}"></span><span class="grow">${esc(s.display_name)}<br><span class="mute small">${esc(String(s.kind).startsWith("group") ? "every move with this as its main group" : setupText(s) || "—")}</span></span><span class="mute small" style="text-align:right">${s.pts.length} days<br>best ${metricText(chartState.metric, best)}</span></button>`);
+      const b = h(`<button class="${visible(s, i) ? "" : "off"}"><span class="sw" style="background:${s.color}"></span><span class="grow">${esc(s.display_name)}${s.setNo ? ` · <b>${ORD(s.setNo)} set</b>` : ""}<br><span class="mute small">${esc(String(s.kind).startsWith("group") ? "every move with this as its main group" : setupText(s) || "—")}</span></span><span class="mute small" style="text-align:right">${s.pts.length} days<br>best ${metricText(chartState.metric, best)}</span></button>`);
       b.onclick = () => { chartState.shown.set(s.key, !visible(s, i)); renderBody(); };
       leg.append(b);
     });
