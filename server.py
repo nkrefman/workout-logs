@@ -133,11 +133,13 @@ def workout(wid):
     return w
 
 
-def workouts(before=None, limit=30):
+def workouts(before=None, limit=30, after=None):
+    """Newest first. before: dates < before; after: dates >= after (both optional, YYYY-MM-DD)."""
+    cond = [c for c, v in (("w.date < ?", before), ("w.date >= ?", after)) if v]
     ws = rows(f"""SELECT w.*, (SELECT count(*) FROM entry e WHERE e.workout_id = w.id) AS moves,
                   (SELECT count(*) FROM sets s JOIN entry e ON e.id = s.entry_id WHERE e.workout_id = w.id) AS sets
-                  FROM workout w {'WHERE w.date < ?' if before else ''} ORDER BY w.date DESC, w.id DESC LIMIT ?""",
-              ((before,) if before else ()) + (limit,))
+                  FROM workout w {'WHERE ' + ' AND '.join(cond) if cond else ''} ORDER BY w.date DESC, w.id DESC LIMIT ?""",
+              tuple(v for v in (before, after) if v) + (limit,))
     if ws:
         ids = [w["id"] for w in ws]
         es = rows(f"""SELECT e.workout_id, x.display_name, m.name AS movement, g.name AS grp FROM entry e
@@ -474,7 +476,8 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         p = u.path
         if p.startswith("/api/"):
-            routes = {"/api/meta": meta, "/api/workouts": lambda: workouts(q.get("before"), int(q.get("limit", 30))),
+            routes = {"/api/meta": meta, "/api/workouts": lambda: workouts(q.get("before"), int(q.get("limit", 30)), q.get("after")),
+                      "/api/first-date": lambda: {"date": one("SELECT min(date) AS d FROM workout")["d"]},
                       "/api/last": lambda: last_time(q), "/api/history": lambda: history(q), "/api/group-history": lambda: group_history(q),
                       "/api/combos": lambda: combos(q), "/api/settings": load_settings,
                       "/api/move-history": lambda: move_history(q), "/api/due": due, "/api/recent-counts": recent_counts}

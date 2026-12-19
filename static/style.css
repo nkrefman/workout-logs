@@ -129,3 +129,13 @@ button.trash{padding:10px 14px;display:inline-flex}
 .iconbtn{width:38px;height:38px;padding:0;flex:0 0 auto;border-radius:50%;background:var(--chip);color:var(--mute);display:inline-flex;align-items:center;justify-content:center}
 
 .seg{display:flex;gap:6px}.seg .chip{flex:1;text-align:center}
+
+/* History calendar */
+.cal .calhead{gap:8px;margin-bottom:8px}.cal .calhead input{text-align:center;font-weight:700}
+.calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.calwd{text-align:center;font-size:12px;color:var(--mute);padding:2px 0}
+.calday{background:none;border:0;border-radius:10px;padding:6px 0 4px;min-height:46px;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--mute);font:inherit}
+.calday:disabled{opacity:1}
+.calday.has{background:var(--chip);color:var(--ink);font-weight:700;cursor:pointer}
+.calday.today{outline:2px solid var(--acc);outline-offset:-2px}
+.calday i{display:flex;gap:2px;height:6px}.calday i b{width:6px;height:6px;border-radius:50%}

@@ -715,9 +715,16 @@ async function startEntry(w, c) {
 }
 
 // ------------------------------------------------------------ history
+// History: a list (newest first) or a month calendar; the choice is remembered on this device
+const histState = { month: null };   // "YYYY-MM" shown in calendar mode
 async function showHistory() {
   $("#title").textContent = "History";
   view.innerHTML = "";
+  const mode = localStorage.histMode || "list";
+  const seg = h(`<div class="seg" style="margin-bottom:10px"><button class="chip ${mode === "list" ? "on" : ""}" data-m="list">List</button><button class="chip ${mode === "cal" ? "on" : ""}" data-m="cal">Calendar</button></div>`);
+  seg.querySelectorAll("button").forEach(b => b.onclick = () => { localStorage.histMode = b.dataset.m; showHistory(); });
+  view.append(seg);
+  if (mode === "cal") return showCalendar();
   let ws = await get("/api/workouts?limit=40");
   const box = h(`<div></div>`);
   view.append(box);
@@ -726,6 +733,47 @@ async function showHistory() {
   draw(ws);
   more.onclick = async () => { const next = await get(`/api/workouts?limit=40&before=${ws[ws.length - 1].date}`); ws = ws.concat(next); draw(next); };
   view.append(more);
+}
+
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+async function showCalendar() {
+  const box = h(`<div></div>`);
+  view.append(box);
+  const first = (await get("/api/first-date")).date || today();
+  const draw = async () => {
+    const ym = histState.month || today().slice(0, 7);
+    const [y, m] = ym.split("-").map(Number);
+    const start = new Date(y, m - 1, 1), next = new Date(y, m, 1);
+    const ws = await get(`/api/workouts?after=${ymd(start)}&before=${ymd(next)}&limit=200`);
+    const byDate = {};
+    for (const w of ws) (byDate[w.date] ||= []).push(w);
+    const card = h(`<div class="card cal">
+      <div class="row calhead"><button class="iconbtn" data-d="-1" aria-label="Previous month">‹</button>
+        <input type="month" class="grow" value="${ym}" min="${first.slice(0, 7)}" max="${today().slice(0, 7)}">
+        <button class="iconbtn" data-d="1" aria-label="Next month">›</button></div>
+      <div class="calgrid"></div>
+      <div class="small mute" style="margin-top:6px">${ws.length ? `${ws.length} workout${ws.length > 1 ? "s" : ""} this month. Tap a day to open it.` : "No workouts this month."}</div></div>`);
+    const grid = card.querySelector(".calgrid");
+    for (const d of ["M", "T", "W", "T", "F", "S", "S"]) grid.append(h(`<div class="calwd">${d}</div>`));
+    for (let i = 0; i < (start.getDay() + 6) % 7; i++) grid.append(h(`<div></div>`));
+    for (let d = new Date(start); d < next; d.setDate(d.getDate() + 1)) {
+      const ds = ymd(d), day = byDate[ds] || [];
+      const groups = [...new Set(day.flatMap(w => w.groups || []))];
+      const cell = h(`<button type="button" class="calday ${day.length ? "has" : ""} ${ds === today() ? "today" : ""}" ${day.length ? "" : "disabled"} aria-label="${esc(nice(ds))}${day.length ? ": " + esc(day.map(w => w.title).join(", ")) : ""}">
+        <span>${d.getDate()}</span><i>${groups.slice(0, 4).map(g => `<b style="background:${GROUP_COLOR[g] || "var(--acc)"}"></b>`).join("")}</i></button>`);
+      if (day.length) cell.onclick = () => { location.hash = `#/workout/${day[day.length - 1].id}`; };
+      grid.append(cell);
+    }
+    const go = ym2 => { histState.month = ym2; draw(); };
+    card.querySelectorAll("[data-d]").forEach(b => {
+      const t = new Date(y, m - 1 + Number(b.dataset.d), 1), tym = ymd(t).slice(0, 7);
+      if (tym < first.slice(0, 7) || tym > today().slice(0, 7)) b.disabled = true;
+      b.onclick = () => go(tym);
+    });
+    card.querySelector('input[type="month"]').onchange = ev => ev.target.value && go(ev.target.value);
+    box.replaceChildren(card, ws.length ? workoutList(ws) : "");
+  };
+  await draw();
 }
 
 // ------------------------------------------------------------ charts
