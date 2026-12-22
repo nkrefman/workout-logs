@@ -63,6 +63,8 @@ h2{font-size:15px;color:var(--mute);margin:16px 2px 6px;text-transform:uppercase
 .legend button.off{opacity:.35}
 .sw{width:14px;height:14px;border-radius:4px;flex:none}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;background:#111;color:#fff;padding:10px 16px;border-radius:10px;z-index:30;font-size:14px}
+.toast.undo{display:flex;align-items:center;gap:14px;padding:8px 8px 8px 16px;white-space:nowrap}
+.toast.undo button{background:none;border:0;color:var(--accent);font-weight:700;font-size:15px;padding:6px 10px}
 .desc{font-size:13.5px;color:var(--mute);margin:4px 0}
 table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:5px 4px;border-bottom:1px solid var(--line);text-align:left}
 

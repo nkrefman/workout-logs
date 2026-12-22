@@ -350,6 +350,8 @@ def post(path, body):
                           (body.get("date") or time.strftime("%Y-%m-%d"), body.get("start_time") or time.strftime("%H:%M"),
                            body.get("name", ""), body.get("notes", ""))).lastrowid
         return workout(wid)
+    if path == "/api/restore":
+        return restore_workout(body["trash_id"])
     if path == "/api/entry":
         combo = (int(body["workout_id"]), int(body["exercise_id"]), body.get("implement", ""), body.get("brand", ""),
                  body.get("model", ""), db.canon_options(body.get("options") or {}))
@@ -431,9 +433,53 @@ def put(path, body):
     raise KeyError(path)
 
 
+def table_rows(table, where, args):
+    return [dict(r) for r in CON.execute(f"SELECT * FROM {table} WHERE {where}", args)]
+
+
+def trash_workout(wid):
+    """Keep a full copy of a workout before deleting it, so it can be put back (POST /api/restore)."""
+    ws = table_rows("workout", "id = ?", (wid,))
+    if not ws:
+        return None
+    es = table_rows("entry", "workout_id = ? ORDER BY seq, id", (wid,))
+    for e in es:
+        e["sets"] = table_rows("sets", "entry_id = ? ORDER BY seq, id", (e["id"],))
+    CON.execute("CREATE TABLE IF NOT EXISTS trash(id INTEGER PRIMARY KEY, kind TEXT, deleted_at TEXT, data TEXT)")
+    return CON.execute("INSERT INTO trash(kind, deleted_at, data) VALUES ('workout', ?, ?)",
+                       (time.strftime("%Y-%m-%d %H:%M:%S"), json.dumps({"workout": ws[0], "entries": es}))).lastrowid
+
+
+def restore_workout(trash_id):
+    t = one("SELECT data FROM trash WHERE id = ? AND kind = 'workout'", (int(trash_id),))
+    if not t:
+        raise KeyError("nothing to restore")
+    d = json.loads(t["data"])
+
+    def put_row(table, row):
+        row = {k: v for k, v in row.items() if k != "sets"}
+        if one(f"SELECT 1 FROM {table} WHERE id = ?", (row["id"],)):
+            row.pop("id")   # the old id was reused since; take a new one
+        cols = list(row)
+        return CON.execute(f"INSERT INTO {table}({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                           [row[c] for c in cols]).lastrowid
+
+    wid = put_row("workout", d["workout"])
+    for e in d["entries"]:
+        eid = put_row("entry", {**e, "workout_id": wid})
+        for s_ in e["sets"]:
+            put_row("sets", {**s_, "entry_id": eid})
+    CON.execute("DELETE FROM trash WHERE id = ?", (int(trash_id),))
+    return workout(wid)
+
+
 def delete(path):
     kind, _, ident = path[len("/api/"):].partition("/")
     table = {"set": "sets", "entry": "entry", "workout": "workout"}[kind]
+    if kind == "workout":
+        tid = trash_workout(int(ident))
+        CON.execute("DELETE FROM workout WHERE id = ?", (int(ident),))
+        return {"ok": True, "trash_id": tid}
     CON.execute(f"DELETE FROM {table} WHERE id = ?", (int(ident),))
     return {"ok": True}
 

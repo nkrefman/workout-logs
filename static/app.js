@@ -226,6 +226,33 @@ async function showToday() {
   view.append(await dueCard(null), start, h(`<h2>Recent</h2>`), workoutList(ws.slice(0, 6)));
 }
 
+function confirmDeleteWorkout(w) {
+  const nSets = w.entries.reduce((a, e) => a + e.sets.length, 0);
+  openSheet("Delete workout?", body => {
+    body.append(h(`<div class="card"><p style="margin-top:0"><b>Are you sure?</b> This deletes the whole workout, not just one move:</p>
+      <p class="mute" style="margin-bottom:0">${esc(nice(w.date))}${w.title ? ` · ${esc(w.title)}` : ""}<br>${w.entries.length} move${w.entries.length === 1 ? "" : "s"} · ${nSets} set${nSets === 1 ? "" : "s"}</p></div>`));
+    const keep = h(`<button class="big">Keep workout</button>`);
+    keep.onclick = closeSheet;
+    const go = h(`<p style="text-align:center;margin-top:28px"><button class="danger">Yes, delete this workout</button></p>`);
+    go.querySelector("button").onclick = async () => {
+      const r = await api("DELETE", `/api/workout/${w.id}`);
+      closeSheet(); location.hash = "#/history";
+      undoToast(`Deleted the workout on ${nice(w.date)}`, async () => {
+        const back = await api("POST", "/api/restore", { trash_id: r.trash_id });
+        location.hash = `#/workout/${back.id}`;
+      });
+    };
+    body.append(keep, go);
+  });
+}
+
+function undoToast(msg, undo, ms = 10000) {
+  const t = h(`<div class="toast undo"><span>${esc(msg)}</span><button>Undo</button></div>`);
+  const gone = setTimeout(() => t.remove(), ms);
+  t.querySelector("button").onclick = async () => { clearTimeout(gone); t.remove(); await undo(); toast("Workout restored"); };
+  document.body.append(t);
+}
+
 function workoutList(ws) {
   const box = h(`<div class="list"></div>`);
   for (const w of ws) {
@@ -263,10 +290,7 @@ async function showWorkout(id, isToday, opts = {}) {
   add.onclick = () => addMove(w);
   nodes.push(add);
   const del = h(`<p style="text-align:center"><button class="danger">Delete this workout</button></p>`);
-  del.querySelector("button").onclick = async () => {
-    if (!confirm(`Delete the workout on ${nice(w.date)} with ${w.entries.length} moves? This can't be undone.`)) return;
-    await api("DELETE", `/api/workout/${id}`); location.hash = "#/history";
-  };
+  del.querySelector("button").onclick = () => confirmDeleteWorkout(w);
   nodes.push(del);
   view.replaceChildren(...nodes);   // swap in one go, so the page never collapses to empty in between
   const touched = opts.anchor && w.entries.find(x => x.id === opts.anchor);
