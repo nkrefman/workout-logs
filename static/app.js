@@ -1032,7 +1032,13 @@ async function showCharts(mid) {
   view.append(pick, chartCard, card);
   view.append(h(`<p class="mute small">Each line is one setup (equipment + options). The ${DEFAULT_LINES} most-logged in the time range are shown (plus the setup you came from, if you tapped a move's chart button); tap any setup in the list to show or hide it. Warm-up sets are left out, so the "1st" set is the first working set. "Split by set" draws one line per set number. Dots further apart than "Connect dots within" aren't joined.</p>`));
 
+  // redraw the chart and legend without the page jumping: hold the height, then put the scroll back
   function renderBody() {
+    const y = window.scrollY;
+    body.style.minHeight = body.offsetHeight + "px";
+    try { drawBody(); } finally { body.style.minHeight = ""; window.scrollTo(0, y); }
+  }
+  function drawBody() {
     body.innerHTML = "";
     const [, , since, until] = bounds();
     const inRange = p => p.date >= since && p.date <= until;
@@ -1051,6 +1057,14 @@ async function showCharts(mid) {
     const extra = series.some(x => x.setup === focus) ? 1 : 0;   // the setup you came from is shown on top of the usual ones
     const visible = (s, i) => chartState.shown.has(s.key) ? chartState.shown.get(s.key) : i < DEFAULT_LINES + extra;
     body.append(drawChart(series.filter(visible), readout), readout);
+    if (series.length > DEFAULT_LINES) {
+      const nOn = series.filter(visible).length;
+      const bar = h(`<div class="chips" style="margin-top:10px"><span class="small mute grow">${nOn} of ${series.length} lines shown</span>
+        <button class="chip sm ${nOn === series.length ? "on" : ""}" data-a="all">Show all</button><button class="chip sm" data-a="top">Top ${DEFAULT_LINES + extra} only</button></div>`);
+      bar.querySelector('[data-a="all"]').onclick = () => { series.forEach(s => chartState.shown.set(s.key, true)); renderBody(); };
+      bar.querySelector('[data-a="top"]').onclick = () => { series.forEach(s => chartState.shown.delete(s.key)); renderBody(); };
+      body.append(bar);
+    }
     const leg = h(`<div class="legend"></div>`);
     series.forEach((s, i) => {
       const best = Math.max(...s.pts.map(p => p[chartState.metric]));
