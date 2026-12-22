@@ -125,14 +125,20 @@ function setsLine(e) { return e.sets.map(s => setText(s, kindOf(e)).replace(/<[^
 // ------------------------------------------------------------ sheet (bottom panel with steps)
 const sheet = { stack: [] };
 function openSheet(title, render, opts = {}) { sheet.stack = []; $("#sheet").classList.toggle("dock", !!opts.dock); pushSheet(title, render); $("#sheet").hidden = false; }
-function pushSheet(title, render) { sheet.stack.push({ title, render }); drawSheet(); }
+function pushSheet(title, render) {
+  const top = sheet.stack[sheet.stack.length - 1];
+  if (top) top.scroll = $(".sheet-card").scrollTop;   // so Back returns to the same spot
+  sheet.stack.push({ title, render }); drawSheet();
+}
 function drawSheet() {
   const top = sheet.stack[sheet.stack.length - 1];
   $("#sheet-title").textContent = top.title;
   $("#sheet-back").style.visibility = sheet.stack.length > 1 ? "visible" : "hidden";
   $("#sheet-actions").innerHTML = "";
-  const body = $("#sheet-body"); body.innerHTML = ""; top.render(body);
-  $(".sheet-card").scrollTop = 0;
+  const body = $("#sheet-body"); body.innerHTML = "";
+  const card = $(".sheet-card"), y = top.scroll || 0, done = top.render(body);
+  card.scrollTop = y;
+  if (y && done?.then) done.then(() => { if (sheet.stack[sheet.stack.length - 1] === top) card.scrollTop = y; });   // pages that load first
 }
 function closeSheet() {
   $("#sheet").hidden = true; sheet.stack = [];
@@ -375,13 +381,13 @@ function bestOf(entries, kind) {
 async function moveHistory(cur, w) {
   const mid = cur.movement_id;
   const all = await get(`/api/move-history?movement_id=${mid}`);
-  let scope = "setup";
+  let scope = localStorage.histScope || "all";
   openSheet(`${cur.display_name} history`, body => {
     const draw = () => {
       body.innerHTML = "";
       body.append(h(`<div class="desc">${esc(cur.display_name)} ${moveTags(cur)}<div>${groupBadge(cur)}</div></div>`));
       const sc = h(`<div class="chips"><button class="chip sm" data-s="setup">This setup</button><button class="chip sm" data-s="all">All setups of ${esc(movement(mid).name)}</button></div>`);
-      sc.querySelectorAll("[data-s]").forEach(b => { b.classList.toggle("on", b.dataset.s === scope); b.onclick = () => { scope = b.dataset.s; draw(); }; });
+      sc.querySelectorAll("[data-s]").forEach(b => { b.classList.toggle("on", b.dataset.s === scope); b.onclick = () => { scope = localStorage.histScope = b.dataset.s; draw(); }; });
       body.append(sc);
       const list = scope === "setup" ? all.filter(e => sameSetup(e, cur)) : all;
       const kind = kindOf(cur);
@@ -396,12 +402,28 @@ async function moveHistory(cur, w) {
           <div class="row"><b class="grow">${esc(nice(e.date))}${here ? ' <span class="tag">this workout</span>' : ""}</b><span class="mute small">${e.sets.length} sets</span></div>
           ${scope === "all" ? `<div class="mute small">${esc(e.display_name)} · ${esc(setupText(e) || "—")}</div>` : ""}
           <div class="small">${e.sets.map(s => (s.warmup ? "(w) " : "") + setText(s, kindOf(e)).replace(/<[^>]+>/g, "")).join(",  ") || "—"}</div></a>`);
+        row.onclick = ev => { ev.preventDefault(); pushSheet(nice(e.date), b2 => workoutPeek(b2, e.workout_id, e.id)); };
         body.append(row);
       }
       if (all.length >= 400) body.append(h(`<p class="mute small">Showing the newest 400.</p>`));
     };
     draw();
   });
+}
+
+// a past workout inside the sheet, so Back returns to the list where you were
+async function workoutPeek(body, wid, focusEntry) {
+  const w = await get(`/api/workout/${wid}`);
+  body.append(h(`<div class="desc"><b>${esc(w.title || "Workout")}</b> · ${esc(nice(w.date))}${w.notes ? `<div class="mute small note">${esc(w.notes)}</div>` : ""}</div>`));
+  for (const e of w.entries) {
+    body.append(h(`<div class="card" style="${e.id === focusEntry ? "border-color:var(--acc)" : ""}">
+      <div class="row"><b class="grow">${esc(e.display_name)}</b><span class="mute small">${e.sets.length} sets</span></div>
+      <div class="mute small">${esc(setupText(e) || "—")}</div>
+      <div class="small">${e.sets.map(s => (s.warmup ? "(w) " : "") + setText(s, kindOf(e)).replace(/<[^>]+>/g, "")).join(",  ") || "—"}</div></div>`));
+  }
+  const open = h(`<p style="text-align:center"><a href="#/workout/${wid}">Open this workout ›</a></p>`);
+  open.querySelector("a").onclick = () => closeSheet();
+  body.append(open);
 }
 
 // ------------------------------------------------------------ set entry
@@ -677,12 +699,17 @@ async function pickCombo(body, m, w) {
   if (combos.length) {
     body.append(h(`<h2>Done before</h2>`));
     const list = h(`<div class="pick"></div>`);
-    for (const c of combos.slice(0, 10)) {
-      const b = h(`<button><span>${esc(c.display_name)}<br>${moveTags(c)}</span><small>${nice(c.last)}<br>${c.times}×</small></button>`);
+    combos.forEach((c, i) => {
+      const b = h(`<button ${i >= 10 ? "hidden" : ""}><span>${esc(c.display_name)}<br>${moveTags(c)}</span><small>${nice(c.last)}<br>${c.times}×</small></button>`);
       b.onclick = () => startEntry(w, c);
       list.append(b);
-    }
+    });
     body.append(list);
+    if (combos.length > 10) {
+      const more = h(`<button class="soft" style="width:100%;margin-top:8px">Show all ${combos.length} setups</button>`);
+      more.onclick = () => { list.querySelectorAll("button[hidden]").forEach(b => b.hidden = false); more.remove(); };
+      body.append(more);
+    }
   }
   const xs = exercisesOf(m.id);
   body.append(h(`<h2>${combos.length ? "Something different" : "Choose"}</h2>`));
