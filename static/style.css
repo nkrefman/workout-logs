@@ -167,3 +167,6 @@ label.check{display:flex;font-size:15px;color:var(--ink);margin:14px 0 0}label.c
 /* end of a workout: notes, then the delete button well below them */
 .wnotes{margin-top:10px}.wnotes button{width:100%}.wnotes textarea{margin-top:4px;resize:none;overflow:hidden}
 .delworkout{text-align:center;margin:40px 0 8px}
+/* logged sets are read at arm's length in the gym */
+.set>.grow{font-size:20px;font-weight:600;line-height:1.25}.set .n{font-size:15px}.set .prior{font-size:13.5px}.set .w{font-size:13px;font-weight:400}
+.move h3{font-size:20px}
