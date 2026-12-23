@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Workouts">
-<meta name="theme-color" content="#111212">
-<script>/* apply the saved theme before the page paints */try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<meta name="theme-color" content="#f4f4f0">
+<script>/* apply the theme before the page paints: light unless the person chose otherwise */function applyTheme(){let t="light";try{t=localStorage.getItem("theme")||t}catch(e){}const r=document.documentElement;if(t==="auto")delete r.dataset.theme;else r.dataset.theme=t;const dark=t==="dark"||(t==="auto"&&matchMedia("(prefers-color-scheme:dark)").matches);document.querySelector("meta[name=theme-color]").content=dark?"#111212":"#f4f4f0"}applyTheme();matchMedia("(prefers-color-scheme:dark)").addEventListener("change",applyTheme)</script>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Workout Logs</title>
 <link rel="stylesheet" href="style.css">

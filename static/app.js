@@ -83,6 +83,8 @@ function groupBadge(e) {
   return `<span class="gbadge">${bodyIcon(g, 20)}<b style="color:${GROUP_COLOR[g] || "inherit"}">${esc(g)}</b>${also.length ? `<span class="mute small"> · also ${esc(also.join(", "))}</span>` : ""}</span>`;
 }
 function moveTags(e) { const q = equip(e); return (q ? `<span class="tag">${esc(q)}</span>` : "") + optTags(e.options); }
+// body parts with something to log or look back on; one whose moves are all hidden and unused stays out of the way
+function liveGroups() { return META.groups.filter(g => META.movements.some(m => m.muscle_group_id === g.id && (!m.hidden || m.times))); }
 function movement(id) { return META.movements.find(m => m.id === id); }
 function exercisesOf(mid) { return META.exercises.filter(x => x.movement_id === mid); }
 function kindOf(e) { return e.kind || movement(e.movement_id)?.kind || "strength"; }
@@ -799,7 +801,7 @@ async function addMove(w) {
   openSheet("Add move", body => {
     body.append(h(`<h2>Muscle group</h2>`));
     const g = h(`<div class="grid"></div>`);
-    for (const gr of META.groups) {
+    for (const gr of META.groups.filter(g => META.movements.some(m => !m.hidden && (m.muscle_group_id === g.id || m.secondary_groups.includes(g.name))))) {
       // mark groups at or past their goal (not counting today's workout), like the Due card
       const st = due[gr.id] && dueStatus(due[gr.id], w.date);
       const tag = st && st.since > 0 && st.left <= 0 ? `<span class="pill ${st.left < 0 ? "late" : ""}">${st.left < 0 ? `${-st.left}d overdue` : "due"}</span>` : "";
@@ -1059,7 +1061,7 @@ async function showCharts(mid) {
   const pick = h(`<div></div>`);   // group and move pickers, above the chart
   pick.append(h(`<div class="sec-label">Muscle group</div>`));
   const gchips = h(`<div class="chips"></div>`);
-  for (const g of META.groups) {
+  for (const g of liveGroups()) {
     const b = h(`<button class="chip gchip ${chartState.group === g.id ? "on" : ""}">${bodyIcon(g.name, 18)}${esc(g.name)}</button>`);
     b.onclick = () => { location.hash = `#/charts/g${g.id}`; };   // picking a body part opens its "All moves" chart
     gchips.append(b);
@@ -1337,20 +1339,18 @@ function settingsPage(title, intro) {
 async function showSettings(topic) {
   if (SETTINGS_PAGES[topic]) return SETTINGS_PAGES[topic]();
   $("#title").textContent = "Settings";
-  const due = await get("/api/due");
+  const due = (await get("/api/due")).filter(g => liveGroups().some(x => x.id === g.group_id));
   view.innerHTML = "";
   const goals = h(`<div class="card navlist"></div>`);
   goals.append(navRow("Goals", `How often to work each body part · ${due.filter(g => g.goal).length} of ${due.length} set`, "#/settings/goals"));
   goals.append(navRow("Backup", "Save your log to a file, or restore one", "#/settings/backup"));
   view.append(goals);
   // appearance: saved on this device only, so a phone and a computer can differ
-  const cur = localStorage.getItem("theme") || "auto";
-  const ap = h(`<div class="card"><b>Appearance</b><div class="seg" style="margin-top:8px">${[["auto", "Match device"], ["light", "Light"], ["dark", "Dark"]].map(([k, l]) =>
+  const cur = localStorage.getItem("theme") || "light";
+  const ap = h(`<div class="card"><b>Appearance</b><div class="seg" style="margin-top:8px">${[["light", "Light"], ["dark", "Dark"], ["auto", "Match device"]].map(([k, l]) =>
     `<button class="chip ${k === cur ? "on" : ""}" data-t="${k}">${l}</button>`).join("")}</div><p class="small mute" style="margin:8px 0 0">Saved on this device only.</p></div>`);
   ap.querySelectorAll("[data-t]").forEach(b => b.onclick = () => {
-    const t = b.dataset.t;
-    if (t === "auto") { localStorage.removeItem("theme"); delete document.documentElement.dataset.theme; }
-    else { localStorage.setItem("theme", t); document.documentElement.dataset.theme = t; }
+    localStorage.setItem("theme", b.dataset.t); applyTheme();   // applyTheme is in index.html
     ap.querySelectorAll("[data-t]").forEach(x => x.classList.toggle("on", x === b));
   });
   view.append(ap);
@@ -1370,7 +1370,7 @@ async function showGoals() {
   settingsPage("Goals", "How often do you want to work each body part? When it's time, it shows under Due on Today.");
   const gcard = h(`<div class="card"></div>`);
   const opts = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 21, 28, 30, 45, 60];
-  for (const g of dueNow) {
+  for (const g of dueNow.filter(x => liveGroups().some(y => y.id === x.group_id))) {
     const st = dueStatus(g);
     const vals = opts.includes(g.goal) ? opts : [...opts, g.goal].sort((a, b) => a - b);
     const row = h(`<div class="row goalrow">${bodyIcon(g.group, 26)}<span class="grow"><b>${esc(g.group)}</b><br><span class="small mute">${g.typical ? `lately every ~${plural(g.typical, "day")}` : "no recent pattern"}${g.last ? ` · last ${st && st.since === 0 ? "today" : nice(g.last)}` : ""}</span></span>
