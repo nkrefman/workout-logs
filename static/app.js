@@ -193,12 +193,23 @@ function dueStatus(g, t = today()) {
   return { since, left };
 }
 // Card at the top of Today: body parts at or past their goal, soonest-due first; tapping one adds a move for it.
+// It's for picking what to do, so it folds to one line once the workout has a move. Show / Hide overrides that for the
+// rest of the day (remembered on this device).
 async function dueCard(w) {
-  const card = h(`<div class="card due"><div class="row"><b class="grow">Due</b><a class="small" href="#/settings/goals">Goals ›</a></div><div class="duelist"></div></div>`);
+  const [day, choice] = (localStorage.dueCard || "").split(" ");
+  const open = day === today() ? choice === "show" : !w?.entries.length;
+  const set = async (el, c) => { localStorage.dueCard = `${today()} ${c}`; el.replaceWith(await dueCard(w)); };
+  const card = h(`<div class="card due"><div class="row"><b class="grow">Due</b><button class="ghost small duehide">Hide</button><a class="small" href="#/settings/goals">Goals ›</a></div><div class="duelist"></div></div>`);
+  card.querySelector(".duehide").onclick = () => set(card, "hide");
   const list = card.querySelector(".duelist");
   const all = (await get("/api/due")).map(g => ({ ...g, st: dueStatus(g) })).filter(g => g.st && g.st.since > 0);   // done today → not due
   const due = all.filter(g => g.st.left <= 0).sort((a, b) => a.st.left - b.st.left);
   const soon = all.filter(g => g.st.left === 1);
+  if (!open) {
+    const line = h(`<div class="row duehidden small mute"><span class="grow">${due.length ? `Due: ${esc(due.map(g => g.group).join(", "))}` : "Nothing else due"}</span><button class="ghost small">Show</button></div>`);
+    line.querySelector("button").onclick = () => set(line, "show");
+    return line;
+  }
   for (const g of due) {
     const over = -g.st.left;
     const row = h(`<button class="duerow">${bodyIcon(g.group, 28)}<span class="grow"><span><b>${esc(g.group)}</b><span class="pill ${over ? "late" : ""}">${over ? `${plural(over, "day")} overdue` : "due today"}</span></span>
