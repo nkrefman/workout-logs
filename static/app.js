@@ -178,7 +178,7 @@ async function route() {
     else if (page === "workout") await showWorkout(+arg);
     else if (page === "history") await showHistory();
     else if (page === "charts") await showCharts(arg ? decodeURIComponent(arg) : null);
-    else if (page === "settings") await showSettings();
+    else if (page === "settings") await showSettings(arg);
   } catch (e) { view.innerHTML = `<p style="color:var(--bad)">${esc(e.message)}</p>`; }
 }
 window.addEventListener("hashchange", route);
@@ -194,7 +194,7 @@ function dueStatus(g, t = today()) {
 }
 // Card at the top of Today: body parts at or past their goal, soonest-due first; tapping one adds a move for it.
 async function dueCard(w) {
-  const card = h(`<div class="card due"><div class="row"><b class="grow">Due</b><a class="small" href="#/settings">Goals ›</a></div><div class="duelist"></div></div>`);
+  const card = h(`<div class="card due"><div class="row"><b class="grow">Due</b><a class="small" href="#/settings/goals">Goals ›</a></div><div class="duelist"></div></div>`);
   const list = card.querySelector(".duelist");
   const all = (await get("/api/due")).map(g => ({ ...g, st: dueStatus(g) })).filter(g => g.st && g.st.since > 0);   // done today → not due
   const due = all.filter(g => g.st.left <= 0).sort((a, b) => a.st.left - b.st.left);
@@ -395,7 +395,8 @@ async function moveHistory(cur, w) {
       const first = list[list.length - 1];
       body.append(h(`<div class="card small"><div>${list.length} times${first ? ` since ${esc(nice(first.date))}` : ""}</div>
         ${best ? `<div>Best: <b>${setText(best.s, kind)}</b> on ${esc(nice(best.e.date))}${scope === "all" ? ` (${esc(setupText(best.e) || "—")})` : ""}</div>` : ""}
-        <div style="margin-top:6px"><a href="#/charts/${mid}">Open the ${esc(movement(mid).name)} chart ›</a></div></div>`));
+        <div style="margin-top:6px"><a href="#/charts/${mid}">Open the ${esc(movement(mid).name)} chart ›</a> <button class="ghost linkbtn">Edit this move</button></div></div>`));
+      body.querySelector(".linkbtn").onclick = () => editMovement(movement(mid), () => { closeSheet(); showWorkout(w.id, w.date === today(), { keep: true }); }, { nested: true });
       for (const e of list) {
         const here = e.workout_id === w.id;
         const row = h(`<a class="card" href="#/workout/${e.workout_id}" style="display:block;color:inherit;text-decoration:none;${here ? "border-color:var(--acc)" : ""}">
@@ -694,6 +695,7 @@ async function pickMovement(body, gr, w) {
 }
 
 async function pickCombo(body, m, w) {
+  m = movement(m.id);   // fresh, in case it was just edited
   const combos = await get(`/api/combos?movement_id=${m.id}`);
   if (m.description) body.append(h(`<p class="desc">${esc(m.description)}</p>`));
   if (combos.length) {
@@ -720,6 +722,9 @@ async function pickCombo(body, m, w) {
     list.append(b);
   }
   body.append(list);
+  const ed = h(`<p style="text-align:center"><button class="ghost">Edit this move</button></p>`);
+  ed.querySelector("button").onclick = () => editMovement(m, null, { nested: true });
+  body.append(ed);
 }
 
 function pickSetup(body, m, x, w) {
@@ -737,8 +742,9 @@ function pickSetup(body, m, x, w) {
         c.append(el);
       }
       body.append(c);
+      addChip(c, "Add brand", "New brand", async n => { state.brand = await addBrand(n, mode === "Cardio"); state.model = ""; state.implement = ""; draw(); });
       const br = brands.find(b => b.name === state.brand);
-      if (br && br.models.length) {
+      if (br) {
         body.append(h(`<label>Model (optional)</label>`));
         const mc = h(`<div class="chips"></div>`);
         for (const md of br.models) {
@@ -747,6 +753,7 @@ function pickSetup(body, m, x, w) {
           mc.append(el);
         }
         body.append(mc);
+        addChip(mc, "Add model", `New ${br.name} model`, async n => { state.model = await addModel(br.name, n); draw(); });
       }
     }
     if (["Free weight", "Bodyweight", "Cardio"].includes(mode)) {
@@ -758,10 +765,11 @@ function pickSetup(body, m, x, w) {
         c.append(el);
       }
       body.append(c);
+      addChip(c, "Add equipment", "New equipment", async n => { state.implement = await addImplement(n, mode); state.brand = ""; state.model = ""; draw(); });
     }
     for (const k of m.option_keys) {
       const voc = META.vocab[k] || { label: k, vals: [] };
-      if (!voc.vals.length) continue;
+      if (!META.vocab[k]) continue;
       body.append(h(`<label>${esc(voc.label)}</label>`));
       const c = h(`<div class="chips"></div>`);
       for (const v of voc.vals) {
@@ -770,6 +778,7 @@ function pickSetup(body, m, x, w) {
         c.append(el);
       }
       body.append(c);
+      addChip(c, "Add", `New choice for ${voc.label.toLowerCase()}`, async n => { state.options[k] = await addVocabValue(k, n); draw(); });
     }
     const go = h(`<button class="big" style="margin-top:16px">Start ${esc(x.display_name)}</button>`);
     go.onclick = () => startEntry(w, { exercise_id: x.id, ...state });
@@ -1137,13 +1146,30 @@ function drawChart(series, readout) {
 function niceStep(raw) { const p = Math.pow(10, Math.floor(Math.log10(raw || 1))); const f = raw / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; }
 
 // ------------------------------------------------------------ settings
-async function showSettings() {
+// Settings is a short menu; each topic has its own page (#/settings/<topic>).
+const SETTINGS_PAGES = { goals: showGoals, moves: showMovesPage, brands: showBrandsPage, equipment: showEquipmentPage, options: showOptionsPage };
+const KINDS = { strength: "Weight and reps", timed: "Timed hold", cardio: "Cardio" };
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+function navRow(title, detail, href) {
+  return h(`<a class="navrow" href="${href}"><span class="grow"><b>${esc(title)}</b><span class="small mute">${esc(detail)}</span></span><span class="mute">›</span></a>`);
+}
+function settingsPage(title, intro) {
+  $("#title").textContent = title;
+  view.replaceChildren(h(`<a class="backlink" href="#/settings">‹ Settings</a>`), h(`<p class="desc">${esc(intro)}</p>`));
+}
+
+async function showSettings(topic) {
+  if (SETTINGS_PAGES[topic]) return SETTINGS_PAGES[topic]();
   $("#title").textContent = "Settings";
+  const due = await get("/api/due");
   view.innerHTML = "";
+  const goals = h(`<div class="card navlist"></div>`);
+  goals.append(navRow("Goals", `How often to work each body part · ${due.filter(g => g.goal).length} of ${due.length} set`, "#/settings/goals"));
+  view.append(goals);
   // appearance: saved on this device only, so the phone and the Mac can differ
-  view.append(h(`<h2>Appearance</h2>`));
   const cur = localStorage.getItem("theme") || "auto";
-  const ap = h(`<div class="card"><div class="seg">${[["auto", "Match device"], ["light", "Light"], ["dark", "Dark"]].map(([k, l]) =>
+  const ap = h(`<div class="card"><b>Appearance</b><div class="seg" style="margin-top:8px">${[["auto", "Match device"], ["light", "Light"], ["dark", "Dark"]].map(([k, l]) =>
     `<button class="chip ${k === cur ? "on" : ""}" data-t="${k}">${l}</button>`).join("")}</div><p class="small mute" style="margin:8px 0 0">Saved on this device only.</p></div>`);
   ap.querySelectorAll("[data-t]").forEach(b => b.onclick = () => {
     const t = b.dataset.t;
@@ -1152,16 +1178,27 @@ async function showSettings() {
     ap.querySelectorAll("[data-t]").forEach(x => x.classList.toggle("on", x === b));
   });
   view.append(ap);
-  // goals: how often each body part should be the main focus of a workout
-  view.append(h(`<h2>Goals</h2>`), h(`<p class="desc">How often each body part should be worked (as a move's main muscle group). Anything at or past its goal shows under Due on Today. Goals start from how often you've trained each part lately.</p>`));
+  const cat = h(`<div class="card navlist"></div>`);
+  cat.append(
+    navRow("Moves", `${plural(META.movements.filter(m => !m.hidden).length, "move")} · add, edit or hide`, "#/settings/moves"),
+    navRow("Machine brands", `${plural(META.brands.length, "brand")} and their models`, "#/settings/brands"),
+    navRow("Other equipment", "Barbells, dumbbells, bodyweight…", "#/settings/equipment"),
+    navRow("Move options", "Grip, stance, incline and other choices", "#/settings/options"));
+  view.append(h(`<h2>Customize what you can log</h2>`), cat,
+    h(`<p class="desc">You rarely need these. Most things can also be added with a “+ Add” button while you log a move.</p>`));
+}
+
+// goals: how often each body part should be the main focus of a workout
+async function showGoals() {
   const [dueNow, settings] = await Promise.all([get("/api/due"), get("/api/settings")]);
+  settingsPage("Goals", "How often do you want to work each body part? When it's time, it shows under Due on Today.");
   const gcard = h(`<div class="card"></div>`);
   const opts = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 21, 28, 30, 45, 60];
   for (const g of dueNow) {
     const st = dueStatus(g);
     const vals = opts.includes(g.goal) ? opts : [...opts, g.goal].sort((a, b) => a - b);
     const row = h(`<div class="row goalrow">${bodyIcon(g.group, 26)}<span class="grow"><b>${esc(g.group)}</b><br><span class="small mute">${g.typical ? `lately every ~${plural(g.typical, "day")}` : "no recent pattern"}${g.last ? ` · last ${st && st.since === 0 ? "today" : nice(g.last)}` : ""}</span></span>
-      <select>${vals.map(v => `<option value="${v}" ${v === g.goal ? "selected" : ""}>${v ? (v === 1 ? "every day" : `every ${v} days`) : "no goal"}</option>`).join("")}</select></div>`);
+      <select aria-label="${esc(g.group)} goal">${vals.map(v => `<option value="${v}" ${v === g.goal ? "selected" : ""}>${v ? (v === 1 ? "every day" : `every ${v} days`) : "no goal"}</option>`).join("")}</select></div>`);
     row.querySelector("select").onchange = async ev => {
       // save every group's current goal, so the ones still on "lately" don't drift later
       const goals = Object.fromEntries(dueNow.map(x => [x.group, x.goal]));
@@ -1173,134 +1210,246 @@ async function showSettings() {
     gcard.append(row);
   }
   view.append(gcard);
-  // brands
-  view.append(h(`<h2>Brands</h2>`), h(`<p class="desc">Resistance brands are offered for machine and cable moves, cardio brands for cardio. A brand can be on both lists.</p>`));
-  const bcard = h(`<div class="card"></div>`);
-  for (const b of META.brands) {
-    const row = h(`<div style="border-bottom:1px solid var(--line);padding:6px 0"><div class="row"><b class="grow">${esc(b.name)}</b>
-      <button class="chip ${b.resistance ? "on" : ""}" data-f="resistance">Resistance</button><button class="chip ${b.cardio ? "on" : ""}" data-f="cardio">Cardio</button></div>
-      <input placeholder="Models, comma separated (optional)" value="${esc(b.models.join(", "))}"></div>`);
-    const save = async () => {
-      await api("POST", "/api/brand", { name: b.name, resistance: row.querySelector('[data-f="resistance"]').classList.contains("on"),
-        cardio: row.querySelector('[data-f="cardio"]').classList.contains("on"), models: row.querySelector("input").value.split(",").map(s => s.trim()) });
-      await refreshMeta(); toast(`Saved ${b.name}`);
-    };
-    row.querySelectorAll("[data-f]").forEach(c => c.onclick = () => { c.classList.toggle("on"); save(); });
-    row.querySelector("input").onchange = save;
-    bcard.append(row);
-  }
-  const addB = h(`<div class="row" style="margin-top:8px"><input class="grow" placeholder="New brand"><button>Add</button></div>`);
-  addB.querySelector("button").onclick = async () => {
-    const name = addB.querySelector("input").value.trim(); if (!name) return;
-    await api("POST", "/api/brand", { name, resistance: true, cardio: false, models: [] }); await refreshMeta(); showSettings();
-  };
-  bcard.append(addB); view.append(bcard);
+}
 
-  // implements
-  view.append(h(`<h2>Free weights, bodyweight and other equipment</h2>`));
-  const icard = h(`<div class="card"></div>`);
-  for (const mode of ["Free weight", "Bodyweight", "Cardio"]) {
-    icard.append(h(`<label>${mode}</label>`), h(`<div class="chips">${META.implements.filter(i => i.mode === mode).map(i => `<span class="chip">${esc(i.name)}</span>`).join("")}</div>`));
-  }
-  const addI = h(`<div class="row"><input class="grow" placeholder="New equipment"><select style="width:auto"><option>Free weight</option><option>Bodyweight</option><option>Cardio</option></select><button>Add</button></div>`);
-  addI.querySelector("button").onclick = async () => {
-    const name = addI.querySelector("input").value.trim(); if (!name) return;
-    await api("POST", "/api/implement", { name, mode: addI.querySelector("select").value }); await refreshMeta(); showSettings();
+// ---- adding to the catalog; used by the settings pages and by "+ Add" while logging. Each returns the saved name.
+async function saveBrand(b) {
+  await api("POST", "/api/brand", { name: b.name, resistance: !!b.resistance, cardio: !!b.cardio, models: b.models }); await refreshMeta();
+}
+async function addBrand(name, cardio) {
+  const old = META.brands.find(b => sameName(b.name, name));   // maybe known, but only for the other kind of move
+  const b = old ? { ...old } : { name, resistance: 0, cardio: 0, models: [] };
+  b[cardio ? "cardio" : "resistance"] = 1;
+  await saveBrand(b); return b.name;
+}
+async function addModel(brand, name) {
+  const b = META.brands.find(x => x.name === brand), old = b.models.find(m => sameName(m, name));
+  if (!old) await saveBrand({ ...b, models: [...b.models, name] });
+  return old || name;
+}
+async function addImplement(name, mode) {
+  const old = META.implements.find(i => sameName(i.name, name));
+  if (old && old.mode !== mode) throw new Error(`${old.name} is already listed under ${old.mode}`);
+  if (!old) { await api("POST", "/api/implement", { name, mode }); await refreshMeta(); }
+  return old ? old.name : name;
+}
+async function saveVocab(key, vals) {
+  await api("POST", "/api/vocab", { key, label: META.vocab[key].label, vals }); await refreshMeta();
+}
+async function addVocabValue(key, name) {
+  const vals = META.vocab[key].vals, old = vals.find(v => sameName(v, name));
+  if (!old) await saveVocab(key, [...vals, name]);
+  return old || name;
+}
+// text box + Add button; also adds on Return
+function addForm(placeholder, onAdd) {
+  const f = h(`<form class="row addform"><input class="grow" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" autocomplete="off"><button>Add</button></form>`);
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    const name = f.querySelector("input").value.trim(), btn = f.querySelector("button");
+    if (!name || btn.disabled) return;
+    btn.disabled = true;
+    try { await onAdd(name); } catch (e) { toast(e.message, 3000); } finally { btn.disabled = false; }
   };
-  icard.append(addI); view.append(icard);
-
-  // option lists
-  view.append(h(`<h2>Option lists</h2>`), h(`<p class="desc">The choices offered for each option when logging, comma separated.</p>`));
-  const ocard = h(`<div class="card"></div>`);
-  for (const [k, v] of Object.entries(META.vocab).sort()) {
-    const row = h(`<div><label>${esc(v.label)} <span class="mute">(${esc(k)})</span></label><input value="${esc(v.vals.join(", "))}"></div>`);
-    row.querySelector("input").onchange = async ev => {
-      await api("POST", "/api/vocab", { key: k, label: v.label, vals: ev.target.value.split(",").map(s => s.trim()) }); await refreshMeta(); toast(`Saved ${v.label}`);
-    };
-    ocard.append(row);
-  }
-  const addO = h(`<div class="row" style="margin-top:10px"><input class="grow" placeholder="New option name, e.g. tempo"><button>Add</button></div>`);
-  addO.querySelector("button").onclick = async () => {
-    const key = addO.querySelector("input").value.trim(); if (!key) return;
-    await api("POST", "/api/vocab", { key, label: key[0].toUpperCase() + key.slice(1), vals: [] }); await refreshMeta(); showSettings();
-  };
-  ocard.append(addO); view.append(ocard);
-
-  // movements
-  view.append(h(`<h2>Moves</h2>`), h(`<p class="desc">Tap a move to change its options, description, extra muscle groups or the names of its free-weight / machine / cable versions.</p>`));
-  for (const g of META.groups) {
-    const card = h(`<div class="card"><b>${esc(g.name)}</b><div class="pick" style="margin-top:6px"></div></div>`);
-    const list = card.querySelector(".pick");
-    for (const m of META.movements.filter(m => m.muscle_group_id === g.id).sort((a, b) => b.times - a.times)) {
-      const b = h(`<button><span>${esc(m.name)}${m.hidden ? " <small>(hidden)</small>" : ""}</span><small>${m.times} times</small></button>`);
-      b.onclick = () => editMovement(m);
-      list.append(b);
+  return f;
+}
+// "+ Add" chip that turns into a text box under its row of chips
+function addChip(chips, label, placeholder, onAdd) {
+  const b = h(`<button class="chip addchip">+ ${esc(label)}</button>`);
+  b.onclick = () => { b.remove(); const f = addForm(placeholder, onAdd); chips.after(f); f.querySelector("input").focus(); };
+  chips.append(b);
+}
+// a list of names with ✕ to remove and a box to add; save(list) stores it
+function nameList(vals, placeholder, save) {
+  const box = h(`<div></div>`);
+  let list = [...vals];
+  const draw = () => {
+    const chips = h(`<div class="chips">${list.length ? "" : `<span class="small mute">None yet</span>`}</div>`);
+    for (const v of list) {
+      const c = h(`<span class="chip namechip">${esc(v)}<button aria-label="Remove ${esc(v)}">✕</button></span>`);
+      c.querySelector("button").onclick = async () => { const next = list.filter(x => x !== v); await save(next); list = next; draw(); toast(`Removed ${v}. Past workouts keep it.`, 2500); };
+      chips.append(c);
     }
-    const nb = h(`<button class="soft">+ New move in ${esc(g.name)}</button>`);
-    nb.onclick = () => editMovement({ name: "", muscle_group_id: g.id, option_keys: [], secondary_groups: [], description: "", kind: "strength" });
-    list.append(nb);
+    box.replaceChildren(chips, addForm(placeholder, async name => {
+      if (list.some(x => sameName(x, name))) throw new Error(`${name} is already there`);
+      const next = [...list, name]; await save(next); list = next; draw(); toast(`Added ${name}`);
+    }));
+  };
+  draw();
+  return box;
+}
+
+function showBrandsPage() {
+  settingsPage("Machine brands", "The brands you can pick for machine, cable and cardio moves. Tap one to change it.");
+  view.append(addForm("New brand", async name => {
+    if (META.brands.some(b => sameName(b.name, name))) throw new Error(`${name} is already there`);
+    await addBrand(name, false); keepScroll(showBrandsPage); editBrand(name);
+  }));
+  const list = h(`<div class="card navlist"></div>`);
+  for (const b of META.brands) {
+    const use = [b.resistance && "Strength", b.cardio && "Cardio"].filter(Boolean).join(" + ") || "Not offered";
+    const row = h(`<button class="navrow"><span class="grow"><b>${esc(b.name)}</b><span class="small mute">${esc([use, ...b.models].join(" · "))}</span></span><span class="mute">›</span></button>`);
+    row.onclick = () => editBrand(b.name);
+    list.append(row);
+  }
+  view.append(list);
+}
+function editBrand(name) {
+  openSheet(name, body => {
+    const now = () => META.brands.find(b => b.name === name);
+    const redraw = () => keepScroll(showBrandsPage);
+    body.append(h(`<label>Offer it for</label>`));
+    const c = h(`<div class="chips"></div>`);
+    for (const [k, l] of [["resistance", "Strength machines and cables"], ["cardio", "Cardio"]]) {
+      const b = h(`<button class="chip ${now()[k] ? "on" : ""}">${l}</button>`);
+      b.onclick = async () => { await saveBrand({ ...now(), [k]: !now()[k] }); b.classList.toggle("on", !!now()[k]); redraw(); };
+      c.append(b);
+    }
+    body.append(c, h(`<label>Models (optional)</label>`), nameList(now().models, "New model", async models => { await saveBrand({ ...now(), models }); redraw(); }));
+  });
+}
+
+function showEquipmentPage() {
+  settingsPage("Other equipment", "What you can pick for moves that don't use a branded machine.");
+  for (const mode of ["Free weight", "Bodyweight", "Cardio"]) {
+    const card = h(`<div class="card"><b>${mode}</b><div class="chips">${META.implements.filter(i => i.mode === mode).map(i => `<span class="chip">${esc(i.name)}</span>`).join("")}</div></div>`);
+    card.append(addForm(`New ${mode.toLowerCase()} equipment`, async name => {
+      if (META.implements.some(i => i.mode === mode && sameName(i.name, name))) throw new Error(`${name} is already there`);
+      await addImplement(name, mode); keepScroll(showEquipmentPage); toast(`Added ${name}`);
+    }));
     view.append(card);
   }
 }
 
-function editMovement(m) {
-  const isNew = !m.id;
-  openSheet(isNew ? "New move" : m.name, body => {
-    const st = { keys: new Set(m.option_keys), sec: new Set(m.secondary_groups), hidden: !!m.hidden };
-    const names = {};
-    for (const x of isNew ? [] : exercisesOf(m.id)) names[x.mode] = x.display_name;
+function showOptionsPage() {
+  settingsPage("Move options", "The details you can pick for a move, such as grip or stance. Tap one to change its choices.");
+  view.append(addForm("New option, e.g. Tempo", async name => {
+    const key = name.toLowerCase();
+    if (META.vocab[key] || Object.values(META.vocab).some(v => sameName(v.label, name))) throw new Error(`${name} is already there`);
+    await api("POST", "/api/vocab", { key, label: name[0].toUpperCase() + name.slice(1), vals: [] }); await refreshMeta();
+    keepScroll(showOptionsPage); editOption(key);
+  }));
+  const list = h(`<div class="card navlist"></div>`);
+  for (const [k, v] of Object.entries(META.vocab).sort((a, b) => a[1].label.localeCompare(b[1].label))) {
+    const row = h(`<button class="navrow"><span class="grow"><b>${esc(v.label)}</b><span class="small mute">${esc(v.vals.join(" · ") || "No choices yet")}</span></span><span class="mute">›</span></button>`);
+    row.onclick = () => editOption(k);
+    list.append(row);
+  }
+  view.append(list);
+}
+function editOption(key) {
+  openSheet(META.vocab[key].label, body => {
+    const used = META.movements.filter(m => m.option_keys.includes(key)).map(m => m.name).sort();
+    body.append(h(`<label>Choices</label>`), nameList(META.vocab[key].vals, "New choice", async vals => { await saveVocab(key, vals); keepScroll(showOptionsPage); }),
+      h(`<label>Moves that ask for it</label>`),
+      h(`<p class="small" style="margin:0">${used.length ? esc(used.join(", ")) : "None yet. Turn it on for a move under Settings › Moves."}</p>`));
+  });
+}
+
+let moveSearch = "";
+function showMovesPage() {
+  settingsPage("Moves", "Tap a move to edit it, or hide the ones you never do.");
+  const top = h(`<div class="row" style="margin-bottom:10px"><input class="grow" type="search" placeholder="Search moves" aria-label="Search moves" value="${esc(moveSearch)}"><button>+ New</button></div>`);
+  const lists = h(`<div></div>`);
+  const refresh = () => keepScroll(showMovesPage);
+  const draw = () => {
+    lists.innerHTML = "";
+    const q = moveSearch.trim().toLowerCase();
+    const hit = m => !q || m.name.toLowerCase().includes(q) || exercisesOf(m.id).some(x => x.display_name.toLowerCase().includes(q));
+    for (const g of META.groups) {
+      const ms = META.movements.filter(m => m.muscle_group_id === g.id && hit(m)).sort((a, b) => a.hidden - b.hidden || b.times - a.times || a.name.localeCompare(b.name));
+      if (!ms.length) continue;
+      const card = h(`<details class="card navlist" ${q ? "open" : ""}><summary class="navrow">${bodyIcon(g.name, 26)}<span class="grow"><b>${esc(g.name)}</b><span class="small mute">${plural(ms.length, "move")}</span></span><span class="mute chev">›</span></summary></details>`);
+      if (openGroups.has(g.id)) card.open = true;
+      card.ontoggle = () => { if (!moveSearch.trim()) card.open ? openGroups.add(g.id) : openGroups.delete(g.id); };
+      for (const m of ms) {
+        const b = h(`<button class="navrow ${m.hidden ? "off" : ""}"><span class="grow">${esc(m.name)}</span><span class="small mute">${m.hidden ? "hidden" : m.times ? `${m.times}×` : "never"}</span><span class="mute">›</span></button>`);
+        b.onclick = () => editMovement(m, refresh);
+        card.append(b);
+      }
+      lists.append(card);
+    }
+    if (!lists.children.length) lists.append(h(`<p class="mute">No moves match “${esc(moveSearch)}”.</p>`));
+  };
+  top.querySelector("input").oninput = ev => { moveSearch = ev.target.value; draw(); };
+  top.querySelector("button").onclick = () => editMovement({ name: moveSearch.trim(), muscle_group_id: null, option_keys: [], secondary_groups: [], description: "", kind: "strength" }, refresh);
+  view.append(top, lists);
+  draw();
+}
+const openGroups = new Set();   // body parts left open on the Moves page
+
+// Edit or create a move. nested: open as a further step of the panel already on screen, and go back to it after saving.
+function editMovement(orig, onSaved, { nested = false } = {}) {
+  const m = { ...orig }, isNew = !m.id;
+  const st = { keys: new Set(m.option_keys), sec: new Set(m.secondary_groups), hidden: !!m.hidden };
+  const names = {}, had = new Set();
+  for (const x of isNew ? [] : exercisesOf(m.id)) { names[x.mode] = x.display_name; had.add(x.mode); }
+  const render = body => {
+    const chips = (list, isOn, tap) => {
+      const c = h(`<div class="chips"></div>`);
+      for (const [k, l] of list) { const b = h(`<button class="chip ${isOn(k) ? "on" : ""}">${esc(l)}</button>`); b.onclick = () => tap(k); c.append(b); }
+      return c;
+    };
+    const flip = (set, k) => { set.has(k) ? set.delete(k) : set.add(k); draw(); };
     const draw = () => {
+      const more = body.querySelector("details")?.open;
       body.innerHTML = "";
       if (isNew) {
-        body.append(h(`<label>Name</label>`));
-        const n = h(`<input value="${esc(m.name)}">`); n.oninput = () => (m.name = n.value); body.append(n);
-        body.append(h(`<label>Type</label>`));
-        const kc = h(`<div class="chips"></div>`);
-        for (const k of ["strength", "timed", "cardio"]) { const b = h(`<button class="chip ${m.kind === k ? "on" : ""}">${k}</button>`); b.onclick = () => { m.kind = k; draw(); }; kc.append(b); }
-        body.append(kc);
+        const n = h(`<input value="${esc(m.name)}" placeholder="e.g. Hip Thrust" aria-label="Name">`); n.oninput = () => (m.name = n.value);
+        body.append(h(`<label>Name</label>`), n, h(`<label>Main body part</label>`),
+          chips(META.groups.map(g => [g.id, g.name]), k => m.muscle_group_id === k, k => { m.muscle_group_id = k; st.sec.delete(META.groups.find(g => g.id === k).name); draw(); }),
+          h(`<label>What do you log?</label>`), chips(Object.entries(KINDS), k => m.kind === k, k => { m.kind = k; draw(); }));
       }
-      body.append(h(`<label>Description</label>`));
-      const d = h(`<textarea rows="3">${esc(m.description)}</textarea>`); d.oninput = () => (m.description = d.value); body.append(d);
-      body.append(h(`<label>Versions and the names shown in workouts (leave blank for none)</label>`));
-      for (const mode of META.modes) {
-        const r = h(`<div class="row" style="margin:3px 0"><span class="small mute" style="width:90px">${mode}</span><input class="grow" value="${esc(names[mode] || "")}"></div>`);
-        r.querySelector("input").oninput = ev => (names[mode] = ev.target.value);
-        body.append(r);
+      body.append(h(`<label>Ways to do it</label>`), chips(META.modes.map(x => [x, x]), k => k in names, k => {
+        if (had.has(k)) return toast(`${k} is already part of this move and can't be removed`, 2500);
+        if (k in names) delete names[k]; else names[k] = m.name.trim();
+        draw();
+      }));
+      // names per way: only worth showing once the move exists or has more than one way
+      const modes = META.modes.filter(k => k in names);
+      if (modes.length && (!isNew || modes.length > 1)) {
+        body.append(h(`<label>Name shown in workouts</label>`));
+        for (const mode of modes) {
+          const r = h(`<div class="row" style="margin:3px 0"><span class="small mute" style="width:90px">${esc(mode)}</span><input class="grow" value="${esc(names[mode])}" placeholder="${esc(m.name)}" aria-label="${esc(mode)} name"></div>`);
+          r.querySelector("input").oninput = ev => (names[mode] = ev.target.value);
+          body.append(r);
+        }
       }
-      body.append(h(`<label>Options offered when logging</label>`));
-      const oc = h(`<div class="chips"></div>`);
-      for (const [k, v] of Object.entries(META.vocab).sort()) {
-        const b = h(`<button class="chip ${st.keys.has(k) ? "on" : ""}">${esc(v.label)}</button>`);
-        b.onclick = () => { st.keys.has(k) ? st.keys.delete(k) : st.keys.add(k); draw(); };
-        oc.append(b);
-      }
-      body.append(oc);
-      body.append(h(`<label>Also works</label>`));
-      const sc = h(`<div class="chips"></div>`);
-      for (const g of META.groups.filter(g => g.id !== m.muscle_group_id)) {
-        const b = h(`<button class="chip ${st.sec.has(g.name) ? "on" : ""}">${esc(g.name)}</button>`);
-        b.onclick = () => { st.sec.has(g.name) ? st.sec.delete(g.name) : st.sec.add(g.name); draw(); };
-        sc.append(b);
-      }
-      body.append(sc);
+      body.append(h(`<label>Details to ask for when logging</label>`),
+        chips(Object.entries(META.vocab).sort((a, b) => a[1].label.localeCompare(b[1].label)).map(([k, v]) => [k, v.label]), k => st.keys.has(k), k => flip(st.keys, k)));
+      const det = h(`<details class="more" ${more ? "open" : ""}><summary>More: description and other body parts</summary></details>`);
+      const d = h(`<textarea rows="3" aria-label="Description">${esc(m.description)}</textarea>`); d.oninput = () => (m.description = d.value);
+      det.append(h(`<label>Description</label>`), d, h(`<label>Also works</label>`),
+        chips(META.groups.filter(g => g.id !== m.muscle_group_id).map(g => [g.name, g.name]), k => st.sec.has(k), k => flip(st.sec, k)));
+      body.append(det);
       if (!isNew) {
-        const hb = h(`<div class="chips"><button class="chip ${st.hidden ? "on" : ""}">Hide from the Add move list</button></div>`);
-        hb.querySelector("button").onclick = () => { st.hidden = !st.hidden; draw(); };
+        const hb = h(`<label class="row check"><input type="checkbox" ${st.hidden ? "checked" : ""}><span>Hide from the Add move list</span></label>`);
+        hb.querySelector("input").onchange = ev => { st.hidden = ev.target.checked; };
         body.append(hb);
       }
-      const save = h(`<button class="big" style="margin-top:14px">Save</button>`);
+      const save = h(`<button class="big" style="margin-top:14px">${isNew ? "Add move" : "Save"}</button>`);
       save.onclick = async () => {
-        if (isNew && !m.name.trim()) return toast("Give the move a name");
-        const exercises = Object.fromEntries(Object.entries(names).filter(([, v]) => v && v.trim()));
-        if (isNew && !Object.keys(exercises).length) return toast("Name at least one version");
-        await api("POST", "/api/movement", { id: m.id, name: m.name, muscle_group: META.groups.find(g => g.id === m.muscle_group_id).name, kind: m.kind,
-          option_keys: [...st.keys], secondary_groups: [...st.sec], description: m.description, hidden: st.hidden, exercises });
-        await refreshMeta(); closeSheet(); showSettings(); toast("Saved");
+        m.name = m.name.trim();
+        if (!m.name) return toast("Give the move a name");
+        if (isNew && META.movements.some(x => sameName(x.name, m.name))) return toast(`${m.name} already exists`);
+        if (!m.muscle_group_id) return toast("Pick the main body part");
+        if (!Object.keys(names).length) return toast("Pick at least one way to do it");
+        const exercises = Object.fromEntries(Object.entries(names).map(([k, v]) => [k, v.trim() || m.name]));
+        save.disabled = true;
+        try {
+          await api("POST", "/api/movement", { id: m.id, name: m.name, muscle_group: META.groups.find(g => g.id === m.muscle_group_id).name, kind: m.kind,
+            option_keys: [...st.keys], secondary_groups: [...st.sec], description: m.description, hidden: st.hidden, exercises });
+          await refreshMeta();
+        } catch (e) { save.disabled = false; return toast(e.message, 3000); }
+        if (nested) { sheet.stack.pop(); drawSheet(); } else closeSheet();
+        toast(isNew ? `Added ${m.name}` : "Saved");
+        onSaved?.();
       };
       body.append(save);
     };
     draw();
-  });
+  };
+  (nested ? pushSheet : openSheet)(isNew ? "New move" : `Edit ${m.name}`, render);
 }
 
 route();
