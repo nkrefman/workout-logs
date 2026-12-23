@@ -170,5 +170,6 @@ label.check{display:flex;font-size:15px;color:var(--ink);margin:14px 0 0}label.c
 /* logged sets are read at arm's length in the gym */
 .set>.grow{font-size:20px;font-weight:600;line-height:1.25}.set .n{font-size:15px}.set .prior{font-size:13.5px}.set .w{font-size:13px;font-weight:400}
 .move h3{font-size:20px}
-.wnotes button.soft,#sheet-body>button.soft{background:var(--card);border:1.5px solid color-mix(in srgb,var(--acc) 60%,transparent)}   /* these sit on the page, not on a card */
+.wnotes button.soft,#sheet-body>button.soft{background:var(--card);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--acc) 60%,transparent)}   /* these sit on the page, not on a card */
 .set .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--mute);color:var(--card);font-size:14px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+.wnotes button.soft{padding:15px;font-size:17px}   /* as tall as + Add move */
