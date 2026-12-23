@@ -295,18 +295,16 @@ async function showWorkout(id, isToday, opts = {}) {
   $("#title").textContent = isToday ? "Today" : nice(w.date);
   $("#sub").textContent = "";   // the title (main muscle groups of the moves logged) is in the card below, where it can wrap
   const nodes = [];
-  const head = h(`<div class="card"><div class="row"><b class="grow">${esc(w.title || "No moves yet")}</b><input type="date" style="width:auto" value="${w.date}"></div>${w.badges.length ? `<div class="bdgs">${badgeHtml(w.badges)}</div>` : ""}
-    <textarea rows="2" placeholder="Notes for this workout" style="margin-top:8px">${esc(w.notes || "")}</textarea></div>`);
-  const dateIn = head.querySelector("input"), notesIn = head.querySelector("textarea");
-  notesIn.onchange = () => api("PUT", `/api/workout/${id}`, { notes: notesIn.value }).then(() => toast("Notes saved"));
+  const head = h(`<div class="card"><div class="row"><b class="grow">${esc(w.title || "No moves yet")}</b><input type="date" style="width:auto" value="${w.date}"></div>${w.badges.length ? `<div class="bdgs">${badgeHtml(w.badges)}</div>` : ""}</div>`);
+  const dateIn = head.querySelector("input");
   dateIn.onchange = () => api("PUT", `/api/workout/${id}`, { date: dateIn.value }).then(() => toast("Date changed"));
   if (isToday && w.date === today()) nodes.push(await dueCard(w));
   nodes.push(head);
   for (const e of w.entries) nodes.push(moveCard(e, w));
   const add = h(`<button class="big">+ Add move</button>`);
   add.onclick = () => addMove(w);
-  nodes.push(add);
-  const del = h(`<p style="text-align:center"><button class="danger">Delete this workout</button></p>`);
+  nodes.push(add, workoutNotes(w));
+  const del = h(`<p class="delworkout"><button class="danger">Delete this workout</button></p>`);
   del.querySelector("button").onclick = () => confirmDeleteWorkout(w);
   nodes.push(del);
   view.replaceChildren(...nodes);   // swap in one go, so the page never collapses to empty in between
@@ -319,6 +317,23 @@ async function showWorkout(id, isToday, opts = {}) {
     else window.scrollTo(0, oldY);
   }
   return w;
+}
+
+// notes sit after the moves: a "+ Notes" button until there are some, then a box that grows with the text
+function workoutNotes(w) {
+  const box = h(`<div class="wnotes"></div>`);
+  const edit = focus => {
+    const t = h(`<textarea rows="2" placeholder="Notes for this workout" aria-label="Notes for this workout">${esc(w.notes || "")}</textarea>`);
+    const fit = () => { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; };
+    t.oninput = fit;
+    t.onchange = () => api("PUT", `/api/workout/${w.id}`, { notes: t.value.trim() }).then(() => { w.notes = t.value.trim(); toast("Notes saved"); }, e => toast(`Notes not saved: ${e.message}`, 4000));
+    box.replaceChildren(h(`<div class="sec-label">Notes</div>`), t);
+    if (focus) t.focus();
+    requestAnimationFrame(fit);   // once it's on the page and has a width
+  };
+  if (w.notes) edit(false);
+  else { const b = h(`<button class="soft">+ Notes</button>`); b.onclick = () => edit(true); box.append(b); }
+  return box;
 }
 
 // calendar → this move's past sessions; line chart → straight to its chart
