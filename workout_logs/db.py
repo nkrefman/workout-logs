@@ -1,6 +1,6 @@
 """SQLite storage for Workout Logs.
 
-Layout (see PLAN.md):
+Layout:
   muscle_group -> movement -> exercise (movement + mode, with the name shown in summaries)
   a workout has entries ("moves"): one exercise + implement or brand/model + options;
   each different combination of those is its own entry, and sets hang off entries.
