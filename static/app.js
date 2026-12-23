@@ -768,17 +768,23 @@ function pickSetup(body, m, x, w) {
       addChip(c, "Add equipment", "New equipment", async n => { state.implement = await addImplement(n, mode); state.brand = ""; state.model = ""; draw(); });
     }
     for (const k of m.option_keys) {
-      const voc = META.vocab[k] || { label: k, vals: [] };
-      if (!META.vocab[k]) continue;
+      const voc = META.vocab[k];
+      if (!voc) continue;
+      const offered = choicesFor(movement(m.id), k);
       body.append(h(`<label>${esc(voc.label)}</label>`));
       const c = h(`<div class="chips"></div>`);
-      for (const v of voc.vals) {
+      for (const v of offered) {
         const el = h(`<button class="chip ${state.options[k] === v ? "on" : ""}">${esc(v)}</button>`);
         el.onclick = () => { state.options[k] = state.options[k] === v ? "" : v; draw(); };
         c.append(el);
       }
       body.append(c);
-      addChip(c, "Add", `New choice for ${voc.label.toLowerCase()}`, async n => { state.options[k] = await addVocabValue(k, n); draw(); });
+      const pickNew = async n => {
+        const v = await addVocabValue(k, n);
+        await api("POST", "/api/movement-choice", { movement_id: m.id, key: k, val: v }); await refreshMeta();
+        state.options[k] = v; draw();
+      };
+      addChip(c, "Add", `New choice for ${voc.label.toLowerCase()}`, pickNew, voc.vals.filter(v => !offered.includes(v)));
     }
     const go = h(`<button class="big" style="margin-top:16px">Start ${esc(x.display_name)}</button>`);
     go.onclick = () => startEntry(w, { exercise_id: x.id, ...state });
@@ -1233,6 +1239,11 @@ async function addImplement(name, mode) {
   if (!old) { await api("POST", "/api/implement", { name, mode }); await refreshMeta(); }
   return old ? old.name : name;
 }
+// the choices of an option that this move offers, in the shared list's order (all of them if the move has no list of its own)
+function choicesFor(m, key) {
+  const all = META.vocab[key]?.vals || [], own = m.option_vals?.[key];
+  return own ? all.filter(v => own.includes(v)) : all;
+}
 async function saveVocab(key, vals) {
   await api("POST", "/api/vocab", { key, label: META.vocab[key].label, vals }); await refreshMeta();
 }
@@ -1254,9 +1265,21 @@ function addForm(placeholder, onAdd) {
   return f;
 }
 // "+ Add" chip that turns into a text box under its row of chips
-function addChip(chips, label, placeholder, onAdd) {
+// others: known names to pick from instead of typing
+function addChip(chips, label, placeholder, onAdd, others = []) {
   const b = h(`<button class="chip addchip">+ ${esc(label)}</button>`);
-  b.onclick = () => { b.remove(); const f = addForm(placeholder, onAdd); chips.after(f); f.querySelector("input").focus(); };
+  b.onclick = () => {
+    b.remove();
+    const f = addForm(placeholder, onAdd);
+    if (!others.length) { chips.after(f); f.querySelector("input").focus(); return; }
+    const box = h(`<div class="addbox"><div class="small mute">Other choices. Tap one to add it to this move:</div><div class="chips"></div></div>`);
+    for (const o of others) {
+      const c = h(`<button class="chip sm">${esc(o)}</button>`);
+      c.onclick = () => onAdd(o).catch(e => toast(e.message, 3000));
+      box.querySelector(".chips").append(c);
+    }
+    box.append(f); chips.after(box);
+  };
   chips.append(b);
 }
 // a list of names with ✕ to remove and a box to add; save(list) stores it.
@@ -1349,7 +1372,7 @@ function showEquipmentPage() {
 }
 
 function showOptionsPage() {
-  settingsPage("Move options", "The details you can pick for a move, such as grip or stance. Tap one to change its choices.");
+  settingsPage("Move options", "The full list of choices for each detail, such as grip or stance. Each move offers only the ones you pick for it.");
   view.append(addForm("New option, e.g. Tempo", async name => {
     const key = name.toLowerCase();
     if (META.vocab[key] || Object.values(META.vocab).some(v => sameName(v.label, name))) throw new Error(`${name} is already there`);
@@ -1366,10 +1389,25 @@ function showOptionsPage() {
 }
 function editOption(key) {
   openSheet(META.vocab[key].label, body => {
-    const used = META.movements.filter(m => m.option_keys.includes(key)).map(m => m.name).sort();
-    body.append(h(`<label>Choices</label>`), nameList(META.vocab[key].vals, "New choice", async vals => { await saveVocab(key, vals); keepScroll(showOptionsPage); }),
-      h(`<label>Moves that ask for it</label>`),
-      h(`<p class="small" style="margin:0">${used.length ? esc(used.join(", ")) : "None yet. Turn it on for a move under Settings › Moves."}</p>`));
+    const used = META.movements.filter(m => m.option_keys.includes(key)).sort((a, b) => a.name.localeCompare(b.name));
+    const v = META.vocab[key], redraw = () => keepScroll(showOptionsPage);
+    body.append(h(`<label>All choices</label>`), nameList(v.vals, "New choice", async vals => { await saveVocab(key, vals); redraw(); },
+      { used: v.used, confirm: (c, remove) => confirmDelete("choice", c, remove, null, `${v.label} choices`) }));
+    if (v.used.length) body.append(h(`<p class="small mute" style="margin:0">Choices without an ✕ have been logged, so they can't be deleted. You can still take them off a move below.</p>`));
+    body.append(h(`<label style="margin-top:14px">Moves that ask for it</label>`));
+    if (!used.length) body.append(h(`<p class="small" style="margin:0">None yet. Turn it on for a move under Settings › Moves.</p>`));
+    const list = h(`<div class="card navlist"></div>`);
+    for (const m of used) {
+      const row = h(`<button class="navrow"><span class="grow"><b>${esc(m.name)}</b><span class="small mute">${esc(choicesFor(m, key).join(" · ") || "No choices picked")}</span></span><span class="mute">›</span></button>`);
+      row.onclick = () => editMovement(movement(m.id), null, { nested: true });
+      list.append(row);
+    }
+    if (used.length) body.append(list);
+    if (!v.used.length) {
+      const del = h(`<p style="text-align:center;margin:10px 0 0"><button class="danger">Delete this option</button></p>`);
+      del.querySelector("button").onclick = () => confirmDelete("option", v.label, `/api/option/${encodeURIComponent(key)}`, redraw);
+      body.append(del);
+    }
   });
 }
 
@@ -1399,7 +1437,7 @@ function showMovesPage() {
     if (!lists.children.length) lists.append(h(`<p class="mute">No moves match “${esc(moveSearch)}”.</p>`));
   };
   top.querySelector("input").oninput = ev => { moveSearch = ev.target.value; draw(); };
-  top.querySelector("button").onclick = () => editMovement({ name: moveSearch.trim(), muscle_group_id: null, option_keys: [], secondary_groups: [], description: "", kind: "strength" }, refresh);
+  top.querySelector("button").onclick = () => editMovement({ name: moveSearch.trim(), muscle_group_id: null, option_keys: [], option_vals: {}, secondary_groups: [], description: "", kind: "strength" }, refresh);
   view.append(top, lists);
   draw();
 }
@@ -1408,7 +1446,7 @@ const openGroups = new Set();   // body parts left open on the Moves page
 // Edit or create a move. nested: open as a further step of the panel already on screen, and go back to it after saving.
 function editMovement(orig, onSaved, { nested = false } = {}) {
   const m = { ...orig }, isNew = !m.id;
-  const st = { keys: new Set(m.option_keys), sec: new Set(m.secondary_groups), hidden: !!m.hidden };
+  const st = { keys: new Set(m.option_keys), vals: Object.fromEntries(m.option_keys.map(k => [k, new Set(choicesFor(m, k))])), sec: new Set(m.secondary_groups), hidden: !!m.hidden };
   const names = {}, had = new Set();
   for (const x of isNew ? [] : exercisesOf(m.id)) { names[x.mode] = x.display_name; had.add(x.mode); }
   const render = body => {
@@ -1443,7 +1481,19 @@ function editMovement(orig, onSaved, { nested = false } = {}) {
         }
       }
       body.append(h(`<label>Details to ask for when logging</label>`),
-        chips(Object.entries(META.vocab).sort((a, b) => a[1].label.localeCompare(b[1].label)).map(([k, v]) => [k, v.label]), k => st.keys.has(k), k => flip(st.keys, k)));
+        chips(Object.entries(META.vocab).sort((a, b) => a[1].label.localeCompare(b[1].label)).map(([k, v]) => [k, v.label]), k => st.keys.has(k), k => {
+          // a yes/no option starts picked; otherwise you pick what fits this move
+          if (!st.keys.has(k) && !st.vals[k]) st.vals[k] = new Set(META.vocab[k].vals.length === 1 ? META.vocab[k].vals : []);
+          flip(st.keys, k);
+        }));
+      for (const [k, v] of Object.entries(META.vocab).filter(([k]) => st.keys.has(k)).sort((a, b) => a[1].label.localeCompare(b[1].label))) {
+        const box = h(`<div class="addbox"><div class="small mute"><b>${esc(v.label)}</b> choices for this move</div></div>`);
+        const c = chips(v.vals.map(x => [x, x]), x => st.vals[k].has(x), x => flip(st.vals[k], x));
+        c.querySelectorAll(".chip").forEach(x => x.classList.add("sm"));
+        box.append(c); body.append(box);
+        addChip(c, "Add", `New choice for ${v.label.toLowerCase()}`, async n => { st.vals[k].add(await addVocabValue(k, n)); draw(); });
+        c.lastElementChild.classList.add("sm");
+      }
       const det = h(`<details class="more" ${more ? "open" : ""}><summary>More: description and other body parts</summary></details>`);
       const d = h(`<textarea rows="3" aria-label="Description">${esc(m.description)}</textarea>`); d.oninput = () => (m.description = d.value);
       det.append(h(`<label>Description</label>`), d, h(`<label>Also works</label>`),
@@ -1465,7 +1515,7 @@ function editMovement(orig, onSaved, { nested = false } = {}) {
         save.disabled = true;
         try {
           await api("POST", "/api/movement", { id: m.id, name: m.name, muscle_group: META.groups.find(g => g.id === m.muscle_group_id).name, kind: m.kind,
-            option_keys: [...st.keys], secondary_groups: [...st.sec], description: m.description, hidden: st.hidden, exercises });
+            option_keys: [...st.keys], option_vals: Object.fromEntries([...st.keys].map(k => [k, [...st.vals[k]]])), secondary_groups: [...st.sec], description: m.description, hidden: st.hidden, exercises });
           await refreshMeta();
         } catch (e) { save.disabled = false; return toast(e.message, 3000); }
         if (nested) { sheet.stack.pop(); drawSheet(); } else closeSheet();

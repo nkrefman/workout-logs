@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from workout_logs import db  # noqa: E402
@@ -70,6 +70,15 @@ def used_models(brand):
     return [r["model"] for r in rows("SELECT DISTINCT model FROM entry WHERE brand = ? AND model != ''", (brand,))]
 
 
+def used_choices():
+    """{option key: choices found in any workout}"""
+    out = {}
+    for r in rows("SELECT DISTINCT options FROM entry WHERE options != '{}'"):
+        for k, v in json.loads(r["options"]).items():
+            out.setdefault(k, set()).add(v)
+    return out
+
+
 def meta():
     movements = rows("SELECT m.*, g.name AS muscle_group FROM movement m JOIN muscle_group g ON g.id = m.muscle_group_id")
     use = {r["exercise_id"]: r for r in rows("""SELECT e.exercise_id, count(DISTINCT e.id) AS n, max(w.date) AS last
@@ -81,6 +90,7 @@ def meta():
     for m in movements:
         m["secondary_groups"] = json.loads(m["secondary_groups"])
         m["option_keys"] = json.loads(m["option_keys"])
+        m["option_vals"] = json.loads(m["option_vals"])
         xs = [x for x in exercises if x["movement_id"] == m["id"]]
         m["times"] = sum(x["times"] for x in xs)
         m["last"] = max((x["last"] for x in xs if x["last"]), default=None)
@@ -90,7 +100,8 @@ def meta():
         b["models"] = json.loads(b["models"])
         b["times"] = used.get(b["name"], 0)
         b["used_models"] = used_models(b["name"])
-    vocab = {r["key"]: {"label": r["label"], "vals": json.loads(r["vals"])} for r in rows("SELECT * FROM option_vocab")}
+    logged = used_choices()
+    vocab = {r["key"]: {"label": r["label"], "vals": json.loads(r["vals"]), "used": sorted(logged.get(r["key"], ()))} for r in rows("SELECT * FROM option_vocab")}
     return {"groups": rows("SELECT * FROM muscle_group ORDER BY sort"), "movements": movements, "exercises": exercises,
             "brands": brands, "implements": rows("SELECT * FROM implement ORDER BY mode, sort, name"), "vocab": vocab,
             "modes": db.MODES}
@@ -398,19 +409,31 @@ def post(path, body):
         return {"ok": True}
     if path == "/api/vocab":
         key = body["key"].strip().lower()
+        old = one("SELECT vals FROM option_vocab WHERE key = ?", (key,))
+        lost = set(json.loads(old["vals"]) if old else []) - set(body.get("vals", []))
+        if lost & used_choices().get(key, set()):
+            raise ValueError("this choice is in a workout, so it can't be deleted")
         CON.execute("INSERT INTO option_vocab(key, label, vals) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET label=excluded.label, vals=excluded.vals",
                     (key, body.get("label") or key.capitalize(), json.dumps([v for v in body.get("vals", []) if v])))
         return {"ok": True}
+    if path == "/api/movement-choice":   # offer one more choice of an option on this move
+        m = one("SELECT id, option_vals FROM movement WHERE id = ?", (int(body["movement_id"]),))
+        vals = json.loads(m["option_vals"])
+        if body["key"] in vals and body["val"] not in vals[body["key"]]:   # a key left out already offers all
+            vals[body["key"]].append(body["val"])
+            CON.execute("UPDATE movement SET option_vals = ? WHERE id = ?", (json.dumps(vals), m["id"]))
+        return {"ok": True}
     if path == "/api/movement":
         if body.get("id"):
-            CON.execute("UPDATE movement SET option_keys=?, description=?, hidden=?, secondary_groups=? WHERE id=?",
-                        (json.dumps(body.get("option_keys", [])), body.get("description", ""), 1 if body.get("hidden") else 0,
+            CON.execute("UPDATE movement SET option_keys=?, option_vals=?, description=?, hidden=?, secondary_groups=? WHERE id=?",
+                        (json.dumps(body.get("option_keys", [])), json.dumps(body.get("option_vals", {})), body.get("description", ""), 1 if body.get("hidden") else 0,
                          json.dumps(body.get("secondary_groups", [])), int(body["id"])))
             mid = int(body["id"])
         else:
             gid = one("SELECT id FROM muscle_group WHERE name = ?", (body["muscle_group"],))["id"]
-            mid = CON.execute("INSERT INTO movement(name, muscle_group_id, kind, option_keys, description) VALUES (?,?,?,?,?)",
+            mid = CON.execute("INSERT INTO movement(name, muscle_group_id, kind, option_keys, option_vals, secondary_groups, description) VALUES (?,?,?,?,?,?,?)",
                               (body["name"].strip(), gid, body.get("kind", "strength"), json.dumps(body.get("option_keys", [])),
+                               json.dumps(body.get("option_vals", {})), json.dumps(body.get("secondary_groups", [])),
                                body.get("description", ""))).lastrowid
         for mode, name in (body.get("exercises") or {}).items():
             CON.execute("INSERT INTO exercise(movement_id, mode, display_name) VALUES (?,?,?) ON CONFLICT(movement_id, mode) DO UPDATE SET display_name=excluded.display_name",
@@ -506,12 +529,28 @@ def delete_brand(bid):
     return {"ok": True}
 
 
+def delete_option(key):
+    """Only an option that was never logged can go; moves that ask for it stop asking."""
+    if used_choices().get(key):
+        raise ValueError("this option is in a workout, so it can't be deleted")
+    for m in rows("SELECT id, option_keys, option_vals FROM movement"):
+        keys, vals = json.loads(m["option_keys"]), json.loads(m["option_vals"])
+        if key in keys or key in vals:
+            vals.pop(key, None)
+            CON.execute("UPDATE movement SET option_keys = ?, option_vals = ? WHERE id = ?",
+                        (json.dumps([k for k in keys if k != key]), json.dumps(vals), m["id"]))
+    CON.execute("DELETE FROM option_vocab WHERE key = ?", (key,))
+    return {"ok": True}
+
+
 def delete(path):
     kind, _, ident = path[len("/api/"):].partition("/")
     if kind == "movement":
         return delete_movement(int(ident))
     if kind == "brand":
         return delete_brand(int(ident))
+    if kind == "option":
+        return delete_option(unquote(ident))
     table = {"set": "sets", "entry": "entry", "workout": "workout"}[kind]
     if kind == "workout":
         tid = trash_workout(int(ident))

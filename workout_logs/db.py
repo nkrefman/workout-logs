@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS movement (
   secondary_groups TEXT NOT NULL DEFAULT '[]',      -- JSON list of group names
   kind TEXT NOT NULL DEFAULT 'strength',            -- strength | timed | cardio
   option_keys TEXT NOT NULL DEFAULT '[]',           -- JSON list of option keys offered when logging
+  option_vals TEXT NOT NULL DEFAULT '{}',           -- JSON {option key: choices this move offers}; a key left out offers all
   description TEXT NOT NULL DEFAULT '',
   hidden INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS exercise (
@@ -125,9 +126,35 @@ def migrate_groups(con):
             con.execute("UPDATE movement SET secondary_groups = ? WHERE id = ?", (json.dumps(new), mid))
 
 
+# choices for options that were switched on but never logged, when moves got their own choices
+UNLOGGED_CHOICES = {("Hammer Curl", "position"): ["seated", "standing"], ("Shoulder Press", "position"): ["seated", "standing"],
+                    ("Hip Thrust", "legs"): ["one"], ("Torso Rotation", "grip"): ["handles", "rope"],
+                    ("Upright Row", "grip"): ["close grip", "wide grip", "rope"]}
+
+
+def migrate_option_vals(con):
+    """Older logs offered every choice of an option on every move. Start each move with the choices logged for it."""
+    if "option_vals" in [r[1] for r in con.execute("PRAGMA table_info(movement)")]:
+        return
+    con.execute("ALTER TABLE movement ADD COLUMN option_vals TEXT NOT NULL DEFAULT '{}'")
+    used = {}
+    for mid, opts in con.execute("SELECT x.movement_id, e.options FROM entry e JOIN exercise x ON x.id = e.exercise_id"):
+        for k, v in json.loads(opts).items():
+            used.setdefault((mid, k), set()).add(v)
+    vocab = {k: json.loads(v) for k, v in con.execute("SELECT key, vals FROM option_vocab")}
+    for mid, name, keys in con.execute("SELECT id, name, option_keys FROM movement").fetchall():
+        vals = {}
+        for k in json.loads(keys):
+            pick = used.get((mid, k)) or UNLOGGED_CHOICES.get((name, k))
+            if pick:
+                vals[k] = [v for v in vocab.get(k, []) if v in pick]
+        con.execute("UPDATE movement SET option_vals = ? WHERE id = ?", (json.dumps(vals), mid))
+
+
 def init(con):
     con.executescript(SCHEMA)
     migrate_groups(con)
+    migrate_option_vals(con)
     for i, g in enumerate(GROUPS):
         con.execute("INSERT OR IGNORE INTO muscle_group(name, sort) VALUES (?, ?)", (g, i))
         con.execute("UPDATE muscle_group SET sort = ? WHERE name = ?", (i, g))
@@ -143,8 +170,9 @@ def init(con):
     for mode, names in IMPLEMENTS.items():
         for i, n in enumerate(names):
             con.execute("INSERT OR IGNORE INTO implement(name, mode, sort) VALUES (?, ?, ?)", (n, mode, i))
-    for k, (label, vals) in VOCAB.items():
-        con.execute("INSERT OR IGNORE INTO option_vocab(key, label, vals) VALUES (?, ?, ?)", (k, label, json.dumps(vals)))
+    if not con.execute("SELECT 1 FROM option_vocab").fetchone():
+        for k, (label, vals) in VOCAB.items():
+            con.execute("INSERT INTO option_vocab(key, label, vals) VALUES (?, ?, ?)", (k, label, json.dumps(vals)))
     con.commit()
 
 
