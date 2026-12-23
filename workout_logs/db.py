@@ -135,10 +135,11 @@ def init(con):
     con.execute(f"""UPDATE movement SET muscle_group_id = (SELECT id FROM muscle_group WHERE name = 'Lower Back')
                     WHERE name IN ({','.join('?' * len(LOWER_BACK))})
                       AND muscle_group_id = (SELECT id FROM muscle_group WHERE name = 'Upper Back')""", LOWER_BACK)
-    for i, b in enumerate(dict.fromkeys(RESISTANCE_BRANDS + CARDIO_BRANDS)):
-        con.execute("INSERT OR IGNORE INTO brand(name, sort) VALUES (?, ?)", (b, i))
-        con.execute("UPDATE brand SET resistance = resistance OR ?, cardio = cardio OR ? WHERE name = ?",
-                    (b in RESISTANCE_BRANDS, b in CARDIO_BRANDS, b))
+    # only for a new log: later the user's own changes (deleted or switched-off brands) must survive a restart
+    if not con.execute("SELECT 1 FROM brand").fetchone():
+        for i, b in enumerate(dict.fromkeys(RESISTANCE_BRANDS + CARDIO_BRANDS)):
+            con.execute("INSERT INTO brand(name, sort, resistance, cardio) VALUES (?, ?, ?, ?)",
+                        (b, i, b in RESISTANCE_BRANDS, b in CARDIO_BRANDS))
     for mode, names in IMPLEMENTS.items():
         for i, n in enumerate(names):
             con.execute("INSERT OR IGNORE INTO implement(name, mode, sort) VALUES (?, ?, ?)", (n, mode, i))

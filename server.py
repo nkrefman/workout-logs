@@ -81,8 +81,10 @@ def meta():
         m["times"] = sum(x["times"] for x in xs)
         m["last"] = max((x["last"] for x in xs if x["last"]), default=None)
     brands = rows("SELECT * FROM brand ORDER BY sort, name")
+    used = {r["brand"]: r["n"] for r in rows("SELECT brand, count(*) AS n FROM entry GROUP BY brand")}
     for b in brands:
         b["models"] = json.loads(b["models"])
+        b["times"] = used.get(b["name"], 0)
     vocab = {r["key"]: {"label": r["label"], "vals": json.loads(r["vals"])} for r in rows("SELECT * FROM option_vocab")}
     return {"groups": rows("SELECT * FROM muscle_group ORDER BY sort"), "movements": movements, "exercises": exercises,
             "brands": brands, "implements": rows("SELECT * FROM implement ORDER BY mode, sort, name"), "vocab": vocab,
@@ -484,10 +486,23 @@ def delete_movement(mid):
     return {"ok": True}
 
 
+def delete_brand(bid):
+    """Only a brand that was never logged can go; one with history can be switched off instead."""
+    b = one("SELECT name FROM brand WHERE id = ?", (bid,))
+    if not b:
+        raise ValueError("that brand is already gone")
+    if one("SELECT 1 FROM entry WHERE brand = ?", (b["name"],)):
+        raise ValueError("this brand is in a workout, so it can only be switched off")
+    CON.execute("DELETE FROM brand WHERE id = ?", (bid,))
+    return {"ok": True}
+
+
 def delete(path):
     kind, _, ident = path[len("/api/"):].partition("/")
     if kind == "movement":
         return delete_movement(int(ident))
+    if kind == "brand":
+        return delete_brand(int(ident))
     table = {"set": "sets", "entry": "entry", "workout": "workout"}[kind]
     if kind == "workout":
         tid = trash_workout(int(ident))

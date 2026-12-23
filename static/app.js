@@ -1279,6 +1279,21 @@ function nameList(vals, placeholder, save) {
   return box;
 }
 
+// "Are you sure?" step for something in the catalog that was never logged
+function confirmDelete(what, name, path, done) {
+  pushSheet(`Delete ${what}?`, body => {
+    const keep = h(`<button class="big">Keep ${what}</button>`);
+    keep.onclick = () => { sheet.stack.pop(); drawSheet(); };
+    const go = h(`<p style="text-align:center;margin-top:20px"><button class="danger">Yes, delete ${esc(name)}</button></p>`);
+    go.querySelector("button").onclick = async () => {
+      try { await api("DELETE", path); await refreshMeta(); }
+      catch (e) { return toast(e.message.replace(/^ValueError: /, ""), 3000); }
+      closeSheet(); toast(`Deleted ${name}`); done();
+    };
+    body.append(h(`<div class="card"><b>Are you sure?</b> This removes ${esc(name)} from your list of ${what}s. You've never logged it, so no workouts change.</div>`), keep, go);
+  });
+}
+
 function showBrandsPage() {
   settingsPage("Machine brands", "The brands you can pick for machine, cable and cardio moves. Tap one to change it.");
   view.append(addForm("New brand", async name => {
@@ -1306,6 +1321,12 @@ function editBrand(name) {
       c.append(b);
     }
     body.append(c, h(`<label>Models (optional)</label>`), nameList(now().models, "New model", async models => { await saveBrand({ ...now(), models }); redraw(); }));
+    if (now().times) body.append(h(`<p class="small mute" style="text-align:center">Logged ${plural(now().times, "time")}, so it can't be deleted. To stop seeing it when you log, turn off both buttons under “Offer it for”.</p>`));
+    else {
+      const del = h(`<p style="text-align:center;margin:10px 0 0"><button class="danger">Delete this brand</button></p>`);
+      del.querySelector("button").onclick = () => confirmDelete("brand", name, `/api/brand/${now().id}`, redraw);
+      body.append(del);
+    }
   });
 }
 
@@ -1451,18 +1472,9 @@ function editMovement(orig, onSaved, { nested = false } = {}) {
         if (times) body.append(h(`<p class="small mute" style="text-align:center">Logged ${plural(times, "time")}, so it can't be deleted. Hide it instead and your past workouts stay as they are.</p>`));
         else {
           const del = h(`<p style="text-align:center;margin:10px 0 0"><button class="danger">Delete this move</button></p>`);
-          del.querySelector("button").onclick = () => pushSheet("Delete move?", b2 => {
-            b2.append(h(`<div class="card"><b>Are you sure?</b> This removes ${esc(m.name)} from your list of moves. You've never logged it, so no workouts change.</div>`));
-            const keep = h(`<button class="big">Keep move</button>`);
-            keep.onclick = () => { sheet.stack.pop(); drawSheet(); };
-            const go = h(`<p style="text-align:center;margin-top:20px"><button class="danger">Yes, delete ${esc(m.name)}</button></p>`);
-            go.querySelector("button").onclick = async () => {
-              try { await api("DELETE", `/api/movement/${m.id}`); await refreshMeta(); }
-              catch (e) { return toast(e.message.replace(/^ValueError: /, ""), 3000); }
-              if (chartState.movement === m.id) chartState.movement = null;
-              closeSheet(); toast(`Deleted ${m.name}`); onSaved?.();
-            };
-            b2.append(keep, go);
+          del.querySelector("button").onclick = () => confirmDelete("move", m.name, `/api/movement/${m.id}`, () => {
+            if (chartState.movement === m.id) chartState.movement = null;
+            onSaved?.();
           });
           body.append(del);
         }
