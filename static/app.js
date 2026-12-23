@@ -319,7 +319,7 @@ async function showWorkout(id, isToday, opts = {}) {
   return w;
 }
 
-// notes sit after the moves: a "+ Notes" button until there are some, then a box that grows with the text
+// notes sit after the moves: a "+ Add notes" button until there are some, then a box that grows with the text
 function workoutNotes(w) {
   const box = h(`<div class="wnotes"></div>`);
   const edit = focus => {
@@ -332,7 +332,7 @@ function workoutNotes(w) {
     requestAnimationFrame(fit);   // once it's on the page and has a width
   };
   if (w.notes) edit(false);
-  else { const b = h(`<button class="soft">+ Notes</button>`); b.onclick = () => edit(true); box.append(b); }
+  else { const b = h(`<button class="soft">+ Add notes</button>`); b.onclick = () => edit(true); box.append(b); }
   return box;
 }
 
