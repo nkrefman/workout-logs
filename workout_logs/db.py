@@ -16,7 +16,6 @@ DB_PATH = os.environ.get("WORKOUT_DB", os.path.join(ROOT, "data", "workouts.sqli
 BACKUP_DIR = os.path.join(os.path.dirname(DB_PATH), "backups")
 
 MODES = ["Free weight", "Machine", "Cable", "Bodyweight", "Cardio"]
-GROUPS = ["Chest", "Upper Back", "Lower Back", "Shoulders", "Biceps", "Triceps", "Legs", "Abs", "Cardio"]
 LOWER_BACK = ["Back Extension", "Deadlift", "Good Morning"]   # everything else from the old "Back" is upper back
 
 SCHEMA = """
@@ -58,51 +57,12 @@ CREATE TABLE IF NOT EXISTS sets (
   weight_lb REAL, reps INTEGER, entered_unit TEXT NOT NULL DEFAULT 'lb', entered_weight REAL,
   duration_s INTEGER, distance_mi REAL, resistance REAL, incline REAL, calories REAL,
   avg_hr INTEGER, spm INTEGER, speed_mph REAL,
-  warmup INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
-  gymbook_pk INTEGER, gymbook_name TEXT, gymbook_unit TEXT);
+  warmup INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS sets_entry ON sets(entry_id);
 CREATE TABLE IF NOT EXISTS measurement (id INTEGER PRIMARY KEY, date TEXT NOT NULL, kind TEXT NOT NULL, value REAL, unit TEXT, notes TEXT NOT NULL DEFAULT '');
 """
 
-RESISTANCE_BRANDS = ["Life Fitness", "Hoist", "Nautilus", "TechnoGym", "Hammer Strength", "Freemotion",
-                     "Cybex", "Matrix", "Precor", "Atlantis", "Roc-It", "StairMaster", "Machine n.s."]
-CARDIO_BRANDS = ["Precor", "Matrix", "Star Trac", "Life Fitness", "TechnoGym", "StairMaster", "Cybex", "Machine n.s."]
-# Precor is a cardio brand; it is only on the resistance list if the user adds it. Keep it off:
-RESISTANCE_BRANDS.remove("Precor")
-
-IMPLEMENTS = {
-    "Free weight": ["Dumbbell", "Barbell", "Fixed-weight bar", "EZ bar", "Hex bar", "Kettlebell", "Plate",
-                    "Medicine ball", "Free weight n.s."],
-    "Bodyweight": ["Bodyweight", "Bench", "Incline bench", "Parallel bars", "Hanging", "Stability ball", "TRX",
-                   "Box", "Sled", "Rope"],
-    "Cardio": ["Outdoors", "Real stairs", "Rope"],
-}
-
-VOCAB = {
-    "grip": ("Grip", ["wide bar", "short bar", "straight bar", "close grip", "wide grip", "handles", "rope",
-                      "reverse", "bar (type n.s.)"]),
-    "angle": ("Angle", ["flat", "incline", "decline"]),
-    "position": ("Position", ["seated", "standing", "lying", "kneeling", "reclined", "leaning",
-                              "bent-over", "seated bent-over", "bent-over standing", "chest on incline bench"]),
-    "bar": ("Bar", ["curl bar", "straight bar"]),
-    "height": ("Height", ["low", "mid", "high"]),
-    "arms": ("Arms", ["one", "bent"]),
-    "legs": ("Legs", ["one", "straight", "knees up"]),
-    "side": ("Side", ["left", "right"]),
-    "twist": ("Twist", ["yes"]),
-    "catch": ("Ball catch", ["yes"]),
-    "bench": ("Bench", ["reclined"]),
-    "assisted": ("Assisted", ["yes"]),
-    "style": ("Style", []),
-    "stance": ("Stance", ["sumo", "facing away", "standing, leaning back"]),
-    "pace": ("Pace", ["walk", "jog", "run"]),
-    "support": ("Support", ["chest incline"]),
-    "elbows": ("Elbows", ["wide"]),
-    "pulley": ("Pulley", ["floor"]),
-    "range": ("Range", ["horizontal to -45°"]),
-    "feet": ("Feet", ["one", "two"]),
-    "on": ("On", ["stability ball"]),
-}
+STARTER = os.path.join(ROOT, "static", "starter.json")   # what a new log starts with; the phone-only version reads it too
 
 
 def connect(path=None):
@@ -151,28 +111,44 @@ def migrate_option_vals(con):
         con.execute("UPDATE movement SET option_vals = ? WHERE id = ?", (json.dumps(vals), mid))
 
 
+def seed(con):
+    """Fill a brand-new log with the starter moves, equipment and options."""
+    with open(STARTER, encoding="utf-8") as f:
+        d = json.load(f)
+    dump = lambda v: json.dumps(v, ensure_ascii=False)
+    for i, g in enumerate(d["groups"]):
+        con.execute("INSERT INTO muscle_group(name, sort) VALUES (?, ?)", (g, i))
+    gid = {name: i for i, name in con.execute("SELECT id, name FROM muscle_group")}
+    for m in d["movements"]:
+        mid = con.execute("""INSERT INTO movement(name, muscle_group_id, secondary_groups, kind, option_keys, option_vals, description)
+                             VALUES (?,?,?,?,?,?,?)""", (m["name"], gid[m["group"]], dump(m["secondary_groups"]), m["kind"],
+                                                         dump(list(m["options"])), dump(m["options"]), m["description"])).lastrowid
+        for mode, name in m["exercises"].items():
+            con.execute("INSERT INTO exercise(movement_id, mode, display_name) VALUES (?,?,?)", (mid, mode, name))
+    for i, b in enumerate(d["brands"]):
+        con.execute("INSERT INTO brand(name, sort, resistance, cardio, models) VALUES (?,?,?,?,?)", (b["name"], i, b["resistance"], b["cardio"], dump(b["models"])))
+    for mode, names in d["implements"].items():
+        for i, n in enumerate(names):
+            con.execute("INSERT INTO implement(name, mode, sort) VALUES (?,?,?)", (n, mode, i))
+    for k, v in d["vocab"].items():
+        con.execute("INSERT INTO option_vocab(key, label, vals) VALUES (?,?,?)", (k, v["label"], dump(v["vals"])))
+
+
 def init(con):
     con.executescript(SCHEMA)
+    if not con.execute("SELECT 1 FROM muscle_group").fetchone():
+        seed(con)
+        con.commit()
+        return
     migrate_groups(con)
     migrate_option_vals(con)
-    for i, g in enumerate(GROUPS):
-        con.execute("INSERT OR IGNORE INTO muscle_group(name, sort) VALUES (?, ?)", (g, i))
-        con.execute("UPDATE muscle_group SET sort = ? WHERE name = ?", (i, g))
+    names = {r[0] for r in con.execute("SELECT name FROM muscle_group")}
+    if "Lower Back" not in names:
+        con.execute("INSERT INTO muscle_group(name, sort) VALUES ('Lower Back', 2)")
     # lower-back moves that still sit under Upper Back after the split
     con.execute(f"""UPDATE movement SET muscle_group_id = (SELECT id FROM muscle_group WHERE name = 'Lower Back')
                     WHERE name IN ({','.join('?' * len(LOWER_BACK))})
                       AND muscle_group_id = (SELECT id FROM muscle_group WHERE name = 'Upper Back')""", LOWER_BACK)
-    # only for a new log: later the user's own changes (deleted or switched-off brands) must survive a restart
-    if not con.execute("SELECT 1 FROM brand").fetchone():
-        for i, b in enumerate(dict.fromkeys(RESISTANCE_BRANDS + CARDIO_BRANDS)):
-            con.execute("INSERT INTO brand(name, sort, resistance, cardio) VALUES (?, ?, ?, ?)",
-                        (b, i, b in RESISTANCE_BRANDS, b in CARDIO_BRANDS))
-    for mode, names in IMPLEMENTS.items():
-        for i, n in enumerate(names):
-            con.execute("INSERT OR IGNORE INTO implement(name, mode, sort) VALUES (?, ?, ?)", (n, mode, i))
-    if not con.execute("SELECT 1 FROM option_vocab").fetchone():
-        for k, (label, vals) in VOCAB.items():
-            con.execute("INSERT INTO option_vocab(key, label, vals) VALUES (?, ?, ?)", (k, label, json.dumps(vals)))
     con.commit()
 
 

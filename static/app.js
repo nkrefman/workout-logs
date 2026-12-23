@@ -6,6 +6,7 @@ let META = null;
 
 // ------------------------------------------------------------ helpers
 async function api(method, path, body) {
+  if (window.WL_LOCAL) return WL_REQUEST(method, path, body);   // phone-only version: the log is in this browser (local.js)
   const r = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.statusText);
@@ -37,7 +38,7 @@ function setupText(e) { return [equip(e), ...Object.entries(e.options || {}).map
 // ------------------------------------------------------------ body-part icons
 // A small figure with the worked area lit in the group's colour (Cardio is a heart).
 const GROUP_COLOR = { "Chest": "#e4572e", "Upper Back": "#2a9d8f", "Lower Back": "#9b5de5", "Shoulders": "#f4a261", "Biceps": "#3a86ff",
-  "Triceps": "#5e60ce", "Legs": "#43aa8b", "Abs": "#e9b949", "Cardio": "#e63946" };
+  "Triceps": "#5e60ce", "Legs": "#43aa8b", "Abs": "#e9b949", "Full Body": "#d6409f", "Cardio": "#e63946" };
 // One smooth outline (torso + legs) and two arms, defined once in a hidden <svg> and reused by every icon.
 // Outlines come from hand-placed points smoothed into curves (see tools/figure_paths.py).
 const FIG_DEFS = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -61,6 +62,7 @@ const HILITE = {
   "Biceps": `<rect clip-path="url(#bc-arms)" x="0" y="19.6" width="40" height="8.6"/>`,
   "Triceps": `<rect clip-path="url(#bc-arms)" x="0" y="19.6" width="40" height="8.6"/>`,
   "Legs": `<rect clip-path="url(#bc-body)" x="0" y="35.6" width="40" height="30"/>`,
+  "Full Body": FIG,
 };
 // back-view groups get a spine line so they read differently from the front ones (Biceps vs Triceps)
 const BACK_VIEW = new Set(["Upper Back", "Lower Back", "Triceps"]);
@@ -70,7 +72,7 @@ function bodyIcon(group, size = 22) {
   if (group === "Cardio") return tile(`<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="${c}" d="M10 17.5 C4 13 1.5 10 1.5 6.6 A4.2 4.2 0 0 1 10 4.6 A4.2 4.2 0 0 1 18.5 6.6 C18.5 10 16 13 10 17.5 Z"/><path d="M3 9.6 h4 l1.4 -2.6 l2.2 5 l1.6 -2.4 h4.8" fill="none" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg>`);
   const back = BACK_VIEW.has(group) ? `<path d="M20 13.6 V34" stroke="var(--card)" stroke-width="1" stroke-linecap="round" opacity=".8"/>` : "";
   // legs show the whole figure; everything else is cropped to the upper body so the lit part is big enough to see
-  const vb = group === "Legs" ? "-11 1 62 63" : "2 1.5 36 36";
+  const vb = group === "Legs" || group === "Full Body" ? "-11 1 62 63" : "2 1.5 36 36";
   return tile(`<svg viewBox="${vb}" aria-hidden="true"><g class="fig">${FIG}</g><g fill="${c}">${HILITE[group] || ""}</g>${back}</svg>`);
 }
 function groupOf(e) { const m = movement(e.movement_id); return m && META.groups.find(g => g.id === m.muscle_group_id)?.name; }
@@ -202,7 +204,9 @@ async function dueCard(w) {
   const card = h(`<div class="card due"><div class="row"><b class="grow">Due</b><button class="ghost small duehide">Hide</button><a class="small" href="#/settings/goals">Goals ›</a></div><div class="duelist"></div></div>`);
   card.querySelector(".duehide").onclick = () => set(card, "hide");
   const list = card.querySelector(".duelist");
-  const all = (await get("/api/due")).map(g => ({ ...g, st: dueStatus(g) })).filter(g => g.st && g.st.since > 0);   // done today → not due
+  const groups = await get("/api/due");
+  if (!groups.some(g => g.goal)) return h(`<div hidden></div>`);   // no goals yet (a new log): nothing can be due
+  const all = groups.map(g => ({ ...g, st: dueStatus(g) })).filter(g => g.st && g.st.since > 0);   // done today → not due
   const due = all.filter(g => g.st.left <= 0).sort((a, b) => a.st.left - b.st.left);
   const soon = all.filter(g => g.st.left === 1);
   if (!open) {
@@ -240,7 +244,113 @@ async function showToday() {
   view.innerHTML = "";
   const start = h(`<div class="card"><p style="margin-top:0">No workout logged today.</p><button class="big">Start workout</button></div>`);
   start.querySelector("button").onclick = async () => { const w = await api("POST", "/api/workout", {}); await showWorkout(w.id, true); };
-  view.append(await dueCard(null), start, h(`<h2>Recent</h2>`), workoutList(ws.slice(0, 6)));
+  view.append(...await topCards(), await dueCard(null), start);
+  if (ws.length) view.append(h(`<h2>Recent</h2>`), workoutList(ws.slice(0, 6)));
+}
+
+// ------------------------------------------------------------ backup files, and the cards that ask for one
+// The file holds the whole log and works in both versions of the app (server and phone-only).
+async function saveFile(name, type, text) {   // false = the user closed the share sheet without saving
+  const file = new File([text], name, { type });
+  if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return true; }
+    catch (e) { if (e.name === "AbortError") return false; }   // anything else: download it instead
+  }
+  const a = h(`<a download="${esc(name)}"></a>`);
+  a.href = URL.createObjectURL(file); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
+}
+async function saveBackup() {
+  const log = await get("/api/export");
+  if (!await saveFile(`workout-logs-backup-${today()}.json`, "application/json", JSON.stringify(log))) return false;
+  await api("PUT", "/api/settings", { last_backup: today(), backup_later: "" });
+  backupCheck = null; toast("Backup saved"); return true;
+}
+async function saveSpreadsheet() {
+  const log = await get("/api/export"), by = (xs, id) => xs.find(x => x.id === id);
+  // text that starts like a formula would be run by a spreadsheet, so it gets a leading '
+  const cell = v => { let t = String(v ?? ""); if (typeof v === "string" && /^[=+\-@\t]/.test(t)) t = "'" + t; return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const rows = [["Date", "Time", "Body part", "Move", "Equipment", "Options", "Set", "Warm-up", "Weight (lb)", "Reps", "Duration (s)", "Distance (mi)", "Level", "Incline", "Calories", "Heart rate", "Workout notes"]];
+  for (const w of log.workouts) for (const e of w.entries) {
+    const x = by(log.exercises, e.exercise_id), m = by(log.movements, x.movement_id);
+    e.sets.forEach((s, i) => rows.push([w.date, s.time, by(log.groups, m.muscle_group_id).name, x.display_name, equip(e), Object.entries(e.options).map(([k, v]) => `${k}: ${v}`).join("; "), i + 1, s.warmup ? "yes" : "",
+      s.weight_lb, s.reps, s.duration_s, s.distance_mi, s.resistance, s.incline, s.calories, s.avg_hr, w.notes]));
+  }
+  await saveFile(`workout-logs-${today()}.csv`, "text/csv", "\ufeff" + rows.map(r => r.map(cell).join(",")).join("\r\n"));
+}
+const BACKUP_EVERY = 30;   // days
+let backupCheck = null;    // today's answer, so logging a set doesn't ask again each time
+async function backupIsDue() {
+  if (backupCheck?.day === today()) return backupCheck.due;
+  const [st, first, newest] = await Promise.all([get("/api/settings"), get("/api/first-date"), get("/api/workouts?limit=1")]);
+  const since = st.last_backup || first.date;
+  const due = !!newest.length && newest[0].date > (st.last_backup || "") && daysBetween(since, today()) >= BACKUP_EVERY && (!st.backup_later || today() >= st.backup_later);
+  backupCheck = { day: today(), due, last: st.last_backup };
+  return due;
+}
+async function backupCard() {
+  if (!await backupIsDue()) return null;
+  const last = backupCheck.last;
+  const c = h(`<div class="card"><b>Time to save a backup</b><p class="small mute" style="margin:4px 0 10px">${last ? `Your last one was on ${esc(nice(last))}.` : "You haven't saved one yet."}
+    ${window.WL_LOCAL ? "Your workouts are only on this device, so keep a copy somewhere else, such as iCloud Drive." : "Keep a copy somewhere other than the computer that runs this app."}</p>
+    <div class="row"><button class="big grow" data-a="save">Save backup</button><button class="ghost" data-a="later">Later</button></div></div>`);
+  c.querySelector('[data-a="save"]').onclick = async () => { try { if (await saveBackup()) c.remove(); } catch (e) { toast(e.message, 4000); } };
+  c.querySelector('[data-a="later"]').onclick = async () => {
+    const d = new Date(); d.setDate(d.getDate() + 7);
+    await api("PUT", "/api/settings", { backup_later: ymd(d) }); backupCheck = null; c.remove(); toast("You'll be reminded in a week");
+  };
+  return c;
+}
+// On an iPhone, Safari and the Home Screen app keep separate logs, so ask for the Home Screen before anything is logged.
+function installCard() {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!window.WL_LOCAL || !ios || navigator.standalone || localStorage.installLater) return null;
+  const c = h(`<div class="card"><b>First, add this to your Home Screen</b>
+    <ol class="steps"><li>Tap <b>Share</b> in Safari (it may be under <b>•••</b>).</li><li>Choose <b>Add to Home Screen</b>.</li><li>Open it from the new icon, and log there.</li></ol>
+    <p class="small mute" style="margin:0 0 8px">Workouts logged here in Safari won't show up in the Home Screen app.</p><button class="ghost small">Use it in Safari anyway</button></div>`);
+  c.querySelector("button").onclick = () => { localStorage.installLater = "1"; c.remove(); };
+  return c;
+}
+async function topCards() { return [installCard(), await backupCard()].filter(Boolean); }
+
+async function showBackup() {
+  const st = await get("/api/settings");
+  settingsPage("Backup", window.WL_LOCAL
+    ? "Your workouts are saved only on this device. If you delete the app or lose the phone, a backup file is the only way to get them back."
+    : "The computer that runs this app saves its own backups each time the app starts. A backup file you keep somewhere else also covers losing the computer.");
+  const save = h(`<div class="card"><b>Save a backup</b><p class="small mute" style="margin:4px 0 10px">${st.last_backup ? `Last saved ${esc(nice(st.last_backup))}.` : "Not saved yet."} You'll be reminded once a month.</p>
+    <button class="big">Save backup</button><p style="margin:10px 0 0;text-align:center"><button class="ghost small">Save as a spreadsheet (CSV)</button></p>
+    <p class="small mute" style="margin:6px 0 0">The spreadsheet is for reading. Only the backup file can be restored.</p></div>`);
+  const [go, csv] = save.querySelectorAll("button");
+  go.onclick = async () => { try { if (await saveBackup()) showBackup(); } catch (e) { toast(e.message, 4000); } };
+  csv.onclick = () => saveSpreadsheet().catch(e => toast(e.message, 4000));
+  const back = h(`<div class="card"><b>Restore a backup</b><p class="small mute" style="margin:4px 0 10px">Replaces everything in this app with what's in the file.</p><button class="soft" style="width:100%">Choose a backup file</button><input type="file" accept=".json,application/json" hidden></div>`);
+  const pick = back.querySelector("input");
+  back.querySelector("button").onclick = () => pick.click();
+  pick.onchange = async () => {
+    const f = pick.files[0]; pick.value = "";
+    if (!f) return;
+    let log;
+    try { log = JSON.parse(await f.text()); if (log.app !== "workout-logs" || !Array.isArray(log.workouts)) throw 0; }
+    catch (e) { return toast("That isn't a Workout Logs backup", 4000); }
+    const dates = log.workouts.map(w => String(w.date)).sort(), now = (await get("/api/export")).workouts.length;
+    openSheet("Restore this backup?", body => {
+      body.append(h(`<div class="card"><p style="margin-top:0"><b>In the file:</b> ${plural(dates.length, "workout")}${dates.length ? `, ${esc(nice(dates[0]))} to ${esc(nice(dates[dates.length - 1]))}` : ""}.</p>
+        <p style="margin-bottom:0"><b>In the app now:</b> ${plural(now, "workout")}. ${now ? "They'll be replaced, not combined." : ""}</p></div>`));
+      const keep = h(`<button class="big">Keep what I have</button>`), yes = h(`<p style="text-align:center;margin-top:24px"><button class="${now ? "danger" : "soft"}">Yes, restore the backup</button></p>`);
+      keep.onclick = closeSheet;
+      yes.querySelector("button").onclick = async () => {
+        try { await api("POST", "/api/import", log); } catch (e) { return toast(`Nothing was changed: ${e.message.replace(/^ValueError: /, "")}`, 5000); }
+        const redraw = async () => { backupCheck = null; chartState.gap = null; chartState.movement = chartState.group = null; await refreshMeta(); };
+        closeSheet(); await redraw(); location.hash = "#/history";
+        if (window.WL_LOCAL && now) actionToast("Backup restored", "Undo", async () => { await api("POST", "/api/undo-import"); await redraw(); await route(); toast("Back to what you had"); });
+        else toast("Backup restored");
+      };
+      body.append(keep, yes);
+    });
+  };
+  view.append(save, back);
 }
 
 function confirmDeleteWorkout(w) {
@@ -263,12 +373,13 @@ function confirmDeleteWorkout(w) {
   });
 }
 
-function undoToast(msg, undo, ms = 10000) {
-  const t = h(`<div class="toast undo"><span>${esc(msg)}</span><button>Undo</button></div>`);
+function actionToast(msg, label, act, ms = 10000) {
+  const t = h(`<div class="toast undo"><span>${esc(msg)}</span><button>${esc(label)}</button></div>`);
   const gone = setTimeout(() => t.remove(), ms);
-  t.querySelector("button").onclick = async () => { clearTimeout(gone); t.remove(); await undo(); toast("Workout restored"); };
+  t.querySelector("button").onclick = async () => { clearTimeout(gone); t.remove(); try { await act(); } catch (e) { toast(e.message, 4000); } };
   document.body.append(t);
 }
+function undoToast(msg, undo) { actionToast(msg, "Undo", async () => { await undo(); toast("Workout restored"); }); }
 
 function workoutList(ws) {
   const box = h(`<div class="list"></div>`);
@@ -298,7 +409,7 @@ async function showWorkout(id, isToday, opts = {}) {
   const head = h(`<div class="card"><div class="row"><b class="grow">${esc(w.title || "No moves yet")}</b><input type="date" style="width:auto" value="${w.date}"></div>${w.badges.length ? `<div class="bdgs">${badgeHtml(w.badges)}</div>` : ""}</div>`);
   const dateIn = head.querySelector("input");
   dateIn.onchange = () => api("PUT", `/api/workout/${id}`, { date: dateIn.value }).then(() => toast("Date changed"));
-  if (isToday && w.date === today()) nodes.push(await dueCard(w));
+  if (isToday && w.date === today()) nodes.push(...await topCards(), await dueCard(w));
   nodes.push(head);
   for (const e of w.entries) nodes.push(moveCard(e, w));
   const add = h(`<button class="big">+ Add move</button>`);
@@ -1211,7 +1322,7 @@ function niceStep(raw) { const p = Math.pow(10, Math.floor(Math.log10(raw || 1))
 
 // ------------------------------------------------------------ settings
 // Settings is a short menu; each topic has its own page (#/settings/<topic>).
-const SETTINGS_PAGES = { goals: showGoals, moves: showMovesPage, brands: showBrandsPage, equipment: showEquipmentPage, options: showOptionsPage };
+const SETTINGS_PAGES = { goals: showGoals, moves: showMovesPage, brands: showBrandsPage, equipment: showEquipmentPage, options: showOptionsPage, backup: showBackup };
 const KINDS = { strength: "Weight and reps", timed: "Timed hold", cardio: "Cardio" };
 const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -1230,8 +1341,9 @@ async function showSettings(topic) {
   view.innerHTML = "";
   const goals = h(`<div class="card navlist"></div>`);
   goals.append(navRow("Goals", `How often to work each body part · ${due.filter(g => g.goal).length} of ${due.length} set`, "#/settings/goals"));
+  goals.append(navRow("Backup", "Save your log to a file, or restore one", "#/settings/backup"));
   view.append(goals);
-  // appearance: saved on this device only, so the phone and the Mac can differ
+  // appearance: saved on this device only, so a phone and a computer can differ
   const cur = localStorage.getItem("theme") || "auto";
   const ap = h(`<div class="card"><b>Appearance</b><div class="seg" style="margin-top:8px">${[["auto", "Match device"], ["light", "Light"], ["dark", "Dark"]].map(([k, l]) =>
     `<button class="chip ${k === cur ? "on" : ""}" data-t="${k}">${l}</button>`).join("")}</div><p class="small mute" style="margin:8px 0 0">Saved on this device only.</p></div>`);
@@ -1245,7 +1357,7 @@ async function showSettings(topic) {
   const cat = h(`<div class="card navlist"></div>`);
   cat.append(
     navRow("Moves", `${plural(META.movements.filter(m => !m.hidden).length, "move")} · add, edit or hide`, "#/settings/moves"),
-    navRow("Machine brands", `${plural(META.brands.length, "brand")} and their models`, "#/settings/brands"),
+    navRow("Machine brands", `${plural(META.brands.length, "brand")} · add the ones at your gym`, "#/settings/brands"),
     navRow("Other equipment", "Barbells, dumbbells, bodyweight…", "#/settings/equipment"),
     navRow("Move options", "Grip, stance, incline and other choices", "#/settings/options"));
   view.append(h(`<h2>Customize what you can log</h2>`), cat,
@@ -1600,3 +1712,15 @@ function editMovement(orig, onSaved, { nested = false } = {}) {
 }
 
 route();
+
+// ------------------------------------------------------------ phone-only version: works offline, and says when there's an update
+if (window.WL_LOCAL && "serviceWorker" in navigator) (async () => {
+  let reloading = false;
+  const hadOne = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadOne && !reloading) { reloading = true; location.reload(); } });
+  const reg = await navigator.serviceWorker.register("sw.js");
+  const offer = () => { if (reg.waiting && navigator.serviceWorker.controller) actionToast("A new version is ready", "Update", async () => reg.waiting?.postMessage("use-new-version"), 20000); };
+  offer();
+  reg.addEventListener("updatefound", () => reg.installing?.addEventListener("statechange", offer));
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });   // a Home Screen app can stay open for days
+})().catch(() => {});   // without it the app still works, just not offline

@@ -174,3 +174,4 @@ label.check{display:flex;font-size:15px;color:var(--ink);margin:14px 0 0}label.c
 .set .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--mute);color:var(--card);font-size:14px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
 .wnotes button.soft{padding:15px;font-size:17px}   /* as tall as + Add move */
 .gc-deep .set .n{background:color-mix(in srgb,var(--gc) 84%,#000);color:#fff}.gc-light .set .n{background:var(--gc);color:#2a1800}
+.steps{margin:8px 0 10px;padding-left:22px}.steps li{margin:4px 0}

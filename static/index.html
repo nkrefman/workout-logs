@@ -7,8 +7,12 @@
 <meta name="apple-mobile-web-app-title" content="Workouts">
 <meta name="theme-color" content="#111212">
 <script>/* apply the saved theme before the page paints */try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Workout Logs</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
 </head>
 <body>
 <header id="top"><h1 id="title">Workout Logs</h1><span id="sub"></span></header>
@@ -20,6 +24,9 @@
   <a href="#/charts" data-tab="charts">Charts</a>
   <a href="#/settings" data-tab="settings">Settings</a>
 </nav>
-<script src="/app.js"></script>
+<script src="mode.js"></script>
+<script src="local-core.js"></script>
+<script src="local.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

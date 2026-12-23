@@ -1,6 +1,7 @@
 """Workout Logs server.
 
-Serves the app on 127.0.0.1 and on this Mac's NordVPN Meshnet address (Meshnet peers only).
+Serves the app on 127.0.0.1 and on this computer's private-network address, if it has one (Tailscale or NordVPN Meshnet).
+Only this computer and devices on that network get an answer.
 usage: python3 -I server.py [port]      (default 8201)
 Backs up data/workouts.sqlite on start (data/backups, newest 30 kept).
 """
@@ -8,6 +9,8 @@ import datetime
 import ipaddress
 import json
 import os
+import re
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -18,12 +21,15 @@ from urllib.parse import parse_qs, unquote, urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from workout_logs import db  # noqa: E402
 from workout_logs import badges  # noqa: E402
+from workout_logs import transfer  # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8201
 MESH = ipaddress.ip_network("100.64.0.0/10")
+VPN = re.compile(r"utun|tun|tailscale|nordlynx|wg")   # interface names of private networks
 STATIC = os.path.join(db.ROOT, "static")
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
+         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+         ".json": "application/json", ".webmanifest": "application/manifest+json"}
 LOCK = threading.Lock()
 CON = None
 
@@ -37,6 +43,8 @@ DEFAULT_SETTINGS = {"chart_gap_days": 92,   # dots further apart than this are n
                     "chart_range": "all",  # "3m" | "1y" | "3y" | "all" | {"from": "YYYY-MM", "to": "YYYY-MM"}
                     "chart_fit": True,     # date axis: True = zoom to the logged days, False = span the whole chosen range
                     "chart_zero": False,   # vertical axis: True = start at zero, False = zoom to the values
+                    "last_backup": "",     # date the user last saved a backup file; the app reminds monthly
+                    "backup_later": "",    # don't remind before this date ("Later" was tapped)
                     "group_goals": {}}     # muscle group name -> train it every N days (0 = no goal); unset groups use how often lately
 
 
@@ -370,6 +378,12 @@ def post(path, body):
                           (body.get("date") or time.strftime("%Y-%m-%d"), body.get("start_time") or time.strftime("%H:%M"),
                            body.get("name", ""), body.get("notes", ""))).lastrowid
         return workout(wid)
+    if path == "/api/import":   # replace the whole log with a backup file
+        transfer.check(body)
+        db.backup()   # the log as it was stays in data/backups
+        transfer.replace(CON, body)
+        save_settings({**(body.get("settings") or {}), "last_backup": time.strftime("%Y-%m-%d"), "backup_later": ""})
+        return {"ok": True}
     if path == "/api/restore":
         return restore_workout(body["trash_id"])
     if path == "/api/entry":
@@ -458,6 +472,8 @@ def put(path, body):
             CON.execute(f"UPDATE sets SET {','.join(c + '=?' for c in s)} WHERE id=?", list(s.values()) + [ident])
         return one("SELECT * FROM sets WHERE id = ?", (ident,))
     if kind == "workout":
+        if "date" in body:
+            datetime.date.fromisoformat(body["date"])   # a cleared date box sends "": refuse it, keep the old date
         for k in ("date", "start_time", "name", "notes"):
             if k in body:
                 CON.execute(f"UPDATE workout SET {k}=? WHERE id=?", (body[k], ident))
@@ -592,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
                 out = fn()
                 CON.commit()
             self.send(200, out)
-        except (KeyError, ValueError, TypeError) as e:
+        except (KeyError, ValueError, TypeError, sqlite3.Error) as e:
             CON.rollback()
             self.send(400, {"error": f"{type(e).__name__}: {e}"})
 
@@ -607,12 +623,15 @@ class Handler(BaseHTTPRequestHandler):
                       "/api/first-date": lambda: {"date": one("SELECT min(date) AS d FROM workout")["d"]},
                       "/api/last": lambda: last_time(q), "/api/history": lambda: history(q), "/api/group-history": lambda: group_history(q),
                       "/api/combos": lambda: combos(q), "/api/settings": load_settings,
-                      "/api/move-history": lambda: move_history(q), "/api/due": due, "/api/recent-counts": recent_counts}
+                      "/api/move-history": lambda: move_history(q), "/api/due": due, "/api/recent-counts": recent_counts,
+                      "/api/export": lambda: transfer.export(CON, load_settings())}
             if p.startswith("/api/workout/"):
                 return self.api(lambda: workout(int(p.rsplit("/", 1)[1])))
             if p in routes:
                 return self.api(routes[p])
             return self.send(404, {"error": "not found"})
+        if p == "/mode.js":   # static/mode.js is for the phone-only version; here the pages talk to this server
+            return self.send(200, b"window.WL_LOCAL = false;\n", TYPES[".js"])
         f = os.path.normpath(os.path.join(STATIC, (p.lstrip("/") or "index.html")))
         if not f.startswith(STATIC) or not os.path.isfile(f):
             f = os.path.join(STATIC, "index.html")
@@ -631,12 +650,23 @@ class Handler(BaseHTTPRequestHandler):
         self.api(lambda: delete(urlparse(self.path).path))
 
 
-def meshnet_ip():
-    out = subprocess.run(["ifconfig"], capture_output=True, text=True).stdout
-    for line in out.splitlines():
-        p = line.split()
-        if p[:1] == ["inet"] and "0xffc00000" in line and ipaddress.ip_address(p[1]) in MESH:
-            return p[1]
+def private_ips():
+    """This computer's addresses on a private network such as Tailscale or NordVPN Meshnet (100.64.0.0/10), looking only at
+    VPN interfaces: some internet providers hand out addresses in that range too, and those must stay closed."""
+    out = []
+    for cmd in (["ifconfig"], ["ip", "-4", "addr"]):
+        try:
+            text = subprocess.run(cmd, capture_output=True, text=True).stdout
+        except FileNotFoundError:
+            continue
+        name = ""
+        for line in text.splitlines():
+            if (m := re.match(r"(?:\d+: )?([\w.@-]+):", line)):
+                name = m[1]
+            if (m := re.match(r"\s+inet (?:addr:)?(\d+\.\d+\.\d+\.\d+)", line)) and VPN.match(name) and ipaddress.ip_address(m[1]) in MESH:
+                out.append(m[1])
+        break
+    return list(dict.fromkeys(out))
 
 
 class Server(ThreadingHTTPServer):
@@ -658,12 +688,12 @@ def main():
     b = db.backup()
     CON = db.connect()
     db.init(CON)
-    ips = ["127.0.0.1"] + ([m] if (m := meshnet_ip()) else [])
+    ips = ["127.0.0.1"] + private_ips()
     for ip in ips:
         threading.Thread(target=serve, args=(ip,), daemon=True).start()
     print("Workout Logs on " + ", ".join(f"http://{ip}:{PORT}/" for ip in ips) + (f"  (backup: {os.path.basename(b)})" if b else ""), flush=True)
     if len(ips) == 1:
-        print("Meshnet address not found: only this Mac can open it. Turn Meshnet on and restart.", flush=True)
+        print("No private network found, so only this computer can open it. To use it from your phone, turn on Tailscale or Meshnet and restart.", flush=True)
     threading.Event().wait()
 
 
