@@ -66,6 +66,10 @@ def one(sql, args=()):
 
 
 # ---------------------------------------------------------------- reads
+def used_models(brand):
+    return [r["model"] for r in rows("SELECT DISTINCT model FROM entry WHERE brand = ? AND model != ''", (brand,))]
+
+
 def meta():
     movements = rows("SELECT m.*, g.name AS muscle_group FROM movement m JOIN muscle_group g ON g.id = m.muscle_group_id")
     use = {r["exercise_id"]: r for r in rows("""SELECT e.exercise_id, count(DISTINCT e.id) AS n, max(w.date) AS last
@@ -85,6 +89,7 @@ def meta():
     for b in brands:
         b["models"] = json.loads(b["models"])
         b["times"] = used.get(b["name"], 0)
+        b["used_models"] = used_models(b["name"])
     vocab = {r["key"]: {"label": r["label"], "vals": json.loads(r["vals"])} for r in rows("SELECT * FROM option_vocab")}
     return {"groups": rows("SELECT * FROM muscle_group ORDER BY sort"), "movements": movements, "exercises": exercises,
             "brands": brands, "implements": rows("SELECT * FROM implement ORDER BY mode, sort, name"), "vocab": vocab,
@@ -379,6 +384,10 @@ def post(path, body):
         return one("SELECT * FROM sets WHERE id = ?", (sid,))
     if path == "/api/brand":
         name = body["name"].strip()
+        old = one("SELECT models FROM brand WHERE name = ?", (name,))
+        lost = set(json.loads(old["models"]) if old else []) - set(body.get("models", []))
+        if lost & set(used_models(name)):
+            raise ValueError("this model is in a workout, so it can't be deleted")
         CON.execute("INSERT OR IGNORE INTO brand(name, sort) VALUES (?, 50)", (name,))
         CON.execute("UPDATE brand SET resistance=?, cardio=?, models=? WHERE name=?",
                     (1 if body.get("resistance") else 0, 1 if body.get("cardio") else 0,

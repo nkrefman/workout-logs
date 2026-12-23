@@ -1259,15 +1259,17 @@ function addChip(chips, label, placeholder, onAdd) {
   b.onclick = () => { b.remove(); const f = addForm(placeholder, onAdd); chips.after(f); f.querySelector("input").focus(); };
   chips.append(b);
 }
-// a list of names with ✕ to remove and a box to add; save(list) stores it
-function nameList(vals, placeholder, save) {
+// a list of names with ✕ to remove and a box to add; save(list) stores it.
+// used: names that were logged and so can't be removed; confirm(name, remove) asks first
+function nameList(vals, placeholder, save, { used = [], confirm = null } = {}) {
   const box = h(`<div></div>`);
   let list = [...vals];
   const draw = () => {
     const chips = h(`<div class="chips">${list.length ? "" : `<span class="small mute">None yet</span>`}</div>`);
     for (const v of list) {
+      if (used.includes(v)) { chips.append(h(`<span class="chip">${esc(v)}</span>`)); continue; }
       const c = h(`<span class="chip namechip">${esc(v)}<button aria-label="Remove ${esc(v)}">✕</button></span>`);
-      c.querySelector("button").onclick = async () => { const next = list.filter(x => x !== v); await save(next); list = next; draw(); toast(`Removed ${v}. Past workouts keep it.`, 2500); };
+      c.querySelector("button").onclick = confirm ? () => confirm(v, () => save(list.filter(x => x !== v))) : async () => { const next = list.filter(x => x !== v); await save(next); list = next; draw(); toast(`Removed ${v}. Past workouts keep it.`, 2500); };
       chips.append(c);
     }
     box.replaceChildren(chips, addForm(placeholder, async name => {
@@ -1279,18 +1281,20 @@ function nameList(vals, placeholder, save) {
   return box;
 }
 
-// "Are you sure?" step for something in the catalog that was never logged
-function confirmDelete(what, name, path, done) {
+// "Are you sure?" step for something in the catalog that was never logged. remove: what to DELETE, or a function that does it.
+// done: runs after the panel closes; null = go back to the panel step before this one instead
+function confirmDelete(what, name, remove, done, list = `${what}s`) {
   pushSheet(`Delete ${what}?`, body => {
     const keep = h(`<button class="big">Keep ${what}</button>`);
     keep.onclick = () => { sheet.stack.pop(); drawSheet(); };
     const go = h(`<p style="text-align:center;margin-top:20px"><button class="danger">Yes, delete ${esc(name)}</button></p>`);
     go.querySelector("button").onclick = async () => {
-      try { await api("DELETE", path); await refreshMeta(); }
+      try { if (typeof remove === "string") await api("DELETE", remove); else await remove(); await refreshMeta(); }
       catch (e) { return toast(e.message.replace(/^ValueError: /, ""), 3000); }
-      closeSheet(); toast(`Deleted ${name}`); done();
+      if (done) closeSheet(); else { sheet.stack.pop(); drawSheet(); }
+      toast(`Deleted ${name}`); done?.();
     };
-    body.append(h(`<div class="card"><b>Are you sure?</b> This removes ${esc(name)} from your list of ${what}s. You've never logged it, so no workouts change.</div>`), keep, go);
+    body.append(h(`<div class="card"><b>Are you sure?</b> This removes ${esc(name)} from your list of ${esc(list)}. You've never logged it, so no workouts change.</div>`), keep, go);
   });
 }
 
@@ -1320,8 +1324,10 @@ function editBrand(name) {
       b.onclick = async () => { await saveBrand({ ...now(), [k]: !now()[k] }); b.classList.toggle("on", !!now()[k]); redraw(); };
       c.append(b);
     }
-    body.append(c, h(`<label>Models (optional)</label>`), nameList(now().models, "New model", async models => { await saveBrand({ ...now(), models }); redraw(); }));
-    if (now().times) body.append(h(`<p class="small mute" style="text-align:center">Logged ${plural(now().times, "time")}, so it can't be deleted. To stop seeing it when you log, turn off both buttons under “Offer it for”.</p>`));
+    body.append(c, h(`<label>Models (optional)</label>`), nameList(now().models, "New model", async models => { await saveBrand({ ...now(), models }); redraw(); },
+      { used: now().used_models, confirm: (v, remove) => confirmDelete("model", v, remove, null, `${name} models`) }));
+    if (now().models.some(m => now().used_models.includes(m))) body.append(h(`<p class="small mute" style="margin:0">Models without an ✕ have been logged, so they can't be deleted.</p>`));
+    if (now().times) body.append(h(`<p class="small mute" style="text-align:center">${esc(name)} has been logged ${plural(now().times, "time")}, so it can't be deleted. To stop seeing it when you log, turn off both buttons under “Offer it for”.</p>`));
     else {
       const del = h(`<p style="text-align:center;margin:10px 0 0"><button class="danger">Delete this brand</button></p>`);
       del.querySelector("button").onclick = () => confirmDelete("brand", name, `/api/brand/${now().id}`, redraw);
