@@ -944,7 +944,7 @@ async function showCharts(mid) {
   // a move id, or "g<group id>" for the whole muscle group as one line
   if (mid && String(mid).startsWith("g")) { chartState.movement = String(mid); chartState.group = +String(mid).slice(1); }
   else if (mid) { chartState.movement = +mid; chartState.group = movement(+mid).muscle_group_id; }
-  if (chartState.gap == null) { const st = await get("/api/settings"); chartState.gap = st.chart_gap_days; chartState.range = st.chart_range; }
+  if (chartState.gap == null) { const st = await get("/api/settings"); chartState.gap = st.chart_gap_days; chartState.range = st.chart_range; chartState.fit = st.chart_fit !== false; }
   const pick = h(`<div></div>`);   // group and move pickers, above the chart
   pick.append(h(`<div class="sec-label">Muscle group</div>`));
   const gchips = h(`<div class="chips"></div>`);
@@ -1040,6 +1040,28 @@ async function showCharts(mid) {
     rangeBox.append(wheelRow([mc, yc]));
   };
   drawPresets(); drawRange();
+  // date axis: zoom to the logged days, or span the whole chosen range even where nothing was logged; remembered
+  const fc = h(`<div class="chips"></div>`);
+  const drawFit = () => {
+    fc.innerHTML = "";
+    for (const [v, label] of [[true, "Fit to data"], [false, "Full range"]]) {
+      const b = h(`<button class="chip sm ${chartState.fit === v ? "on" : ""}" aria-pressed="${chartState.fit === v}">${label}</button>`);
+      b.onclick = () => {
+        chartState.fit = v; drawFit(); renderBody();
+        api("PUT", "/api/settings", { chart_fit: v }).catch(e => toast(`Choice not saved: ${e.message}`, 4000));
+      };
+      fc.append(b);
+    }
+  };
+  drawFit();
+  const axisWindow = () => {   // [start, end] of the chosen range in ms, or null to fit the data
+    if (chartState.fit) return null;
+    const [f, to, since] = bounds();
+    const from = new Date((since === "0000" ? allDates[0] || f + "-01" : since) + "T00:00").getTime();
+    const monthEnd = new Date(+to.slice(0, 4), +to.slice(5, 7), 1).getTime() - 1, tonight = new Date(today() + "T23:59").getTime();
+    const end = Math.min(monthEnd, tonight);   // never past today: nothing can be logged there
+    return [from, end > from ? end : monthEnd];
+  };
 
   const gc = h(`<div class="chips"></div>`);
   for (const [d, label] of GAPS) {
@@ -1069,7 +1091,7 @@ async function showCharts(mid) {
   // the group/move pickers, then the chart, then the options that change what it shows
   card.append(h(`<div class="sec-label">Measure</div>`), mc);
   if (maxSet > 1 && (kind === "strength" || kind === "timed")) card.append(h(`<div class="sec-label">Sets</div>`), sc);
-  card.append(h(`<div class="sec-label">Time range</div>`), rc, rangeBox, h(`<div class="sec-label">Connect dots within</div>`), gc);
+  card.append(h(`<div class="sec-label">Time range</div>`), rc, rangeBox, h(`<div class="sec-label">Date axis</div>`), fc, h(`<div class="sec-label">Connect dots within</div>`), gc);
   const chartCard = h(`<div class="card"></div>`);
   chartCard.append(body);
   view.append(pick, chartCard, card);
@@ -1095,11 +1117,13 @@ async function showCharts(mid) {
       .filter(s => s.pts.length)
       .sort((a, b) => (b.setup === focus) - (a.setup === focus) || setupDays[b.setup] - setupDays[a.setup] || a.display_name.localeCompare(b.display_name) || a.setup.localeCompare(b.setup) || (a.setNo || 0) - (b.setNo || 0))
       .map((s, i) => ({ ...s, color: COLORS[i % COLORS.length] }));
+    const win = axisWindow();
+    if (!series.length && win) body.append(drawChart([], null, win));   // an empty stretch still shows its dates
     if (!series.length) { body.append(h(`<p class="mute">Nothing recorded for this measure in this range.</p>`)); return; }
     const readout = h(`<div class="small" style="min-height:20px;margin-top:6px">Tap the chart to read a point.</div>`);
     const extra = series.some(x => x.setup === focus) ? 1 : 0;   // the setup you came from is shown on top of the usual ones
     const visible = (s, i) => chartState.shown.has(s.key) ? chartState.shown.get(s.key) : i < DEFAULT_LINES + extra;
-    body.append(drawChart(series.filter(visible), readout), readout);
+    body.append(drawChart(series.filter(visible), readout, win), readout);
     if (series.length > DEFAULT_LINES) {
       const nOn = series.filter(visible).length;
       const bar = h(`<div class="chips" style="margin-top:10px"><span class="small mute grow">${nOn} of ${series.length} lines shown</span>
@@ -1126,15 +1150,15 @@ async function showCharts(mid) {
   renderBody();
 }
 
-function drawChart(series, readout) {
+function drawChart(series, readout, win) {   // win: [start, end] ms for the date axis; null = fit the data
   const W = Math.max(340, Math.min(680, view.clientWidth - 26)), H = W < 500 ? 280 : 300, L = 40, R = 8, T = 10, B = 26;
   const metric = chartState.metric;
   const all = series.flatMap(s => s.pts);
-  if (!all.length) return h(`<p class="mute">All lines are hidden.</p>`);
+  if (!all.length && !win) return h(`<p class="mute">All lines are hidden.</p>`);
   const t = d => new Date(d + "T12:00").getTime();
-  let x0 = Math.min(...all.map(p => t(p.date))), x1 = Math.max(...all.map(p => t(p.date)));
+  let [x0, x1] = win || [Math.min(...all.map(p => t(p.date))), Math.max(...all.map(p => t(p.date)))];
   if (x0 === x1) { x0 -= 864e5 * 15; x1 += 864e5 * 15; }
-  let y0 = Math.min(...all.map(p => p[metric])), y1 = Math.max(...all.map(p => p[metric]));
+  let y0 = all.length ? Math.min(...all.map(p => p[metric])) : 0, y1 = all.length ? Math.max(...all.map(p => p[metric])) : 4;
   // headroom above and below the data, then widen to whole gridline steps so the extremes never touch the edge
   const pad = (y1 - y0) * 0.12 || Math.max(1, y1 * 0.1);
   const lo = Math.max(0, y0 - pad), hi = y1 + pad, gs = niceStep((hi - lo) / 4);
@@ -1143,13 +1167,14 @@ function drawChart(series, readout) {
   let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
   const step = niceStep((y1 - y0) / 4);
   for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step)
-    svg += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/><text x="${L - 6}" y="${Y(v) + 4}" font-size="11" text-anchor="end" fill="currentColor" opacity=".6">${num(v)}</text>`;
+    svg += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/>${all.length ? `<text x="${L - 6}" y="${Y(v) + 4}" font-size="11" text-anchor="end" fill="currentColor" opacity=".6">${num(v)}</text>` : ""}`;
   const span = (x1 - x0) / 864e5, ticks = [];
   const d0 = new Date(x0), d1 = new Date(x1);
   if (span > 500) for (let y = d0.getFullYear() + 1; y <= d1.getFullYear(); y++) ticks.push([new Date(y, 0, 1), String(y)]);
+  else if (span <= 45) for (let d = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 3); d <= d1; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7)) ticks.push([d, d.toLocaleDateString(undefined, { month: "short", day: "numeric" })]);
   else for (let d = new Date(d0.getFullYear(), d0.getMonth() + 1, 1); d <= d1; d = new Date(d.getFullYear(), d.getMonth() + (span > 200 ? 2 : 1), 1)) ticks.push([d, d.toLocaleDateString(undefined, { month: "short" })]);
   const every = Math.ceil(ticks.length / 9);
-  ticks.forEach(([d, label], i) => { if (i % every === 0) svg += `<text x="${X(d.getTime())}" y="${H - 8}" font-size="11" text-anchor="middle" fill="currentColor" opacity=".6">${label}</text>`; });
+  ticks.forEach(([d, label], i) => { if (i % every === 0) svg += `<text x="${X(d.getTime())}" y="${H - 8}" font-size="11" text-anchor="${X(d.getTime()) > W - R - 16 ? "end" : "middle"}" fill="currentColor" opacity=".6">${label}</text>`; });
   for (const s of series) {
     // break the line where more than ~3 months pass between points
     let seg = [];

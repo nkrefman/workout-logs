@@ -35,6 +35,7 @@ KG = 2.2046226218
 SETTINGS_PATH = os.path.join(os.path.dirname(db.DB_PATH), "settings.json")
 DEFAULT_SETTINGS = {"chart_gap_days": 92,   # dots further apart than this are not joined on charts
                     "chart_range": "all",  # "3m" | "1y" | "3y" | "all" | {"from": "YYYY-MM", "to": "YYYY-MM"}
+                    "chart_fit": True,     # date axis: True = zoom to the logged days, False = span the whole chosen range
                     "group_goals": {}}     # muscle group name -> train it every N days (0 = no goal); unset groups use how often lately
 
 
