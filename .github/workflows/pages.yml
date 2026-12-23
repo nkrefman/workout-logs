@@ -1,0 +1,33 @@
+# Tests every change, and publishes the phone-only version to GitHub Pages once Pages is turned on for the repo
+# (Settings > Pages > Source: GitHub Actions) and the repo variable PUBLISH_PAGES is "yes".
+name: Test and publish
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python3 tests/parity.py
+  publish:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.PUBLISH_PAGES == 'yes'
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
+    concurrency: { group: pages }
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/build_site.sh "$GITHUB_SHA"
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: _site }
+      - id: deploy
+        uses: actions/deploy-pages@v4
