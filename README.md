@@ -38,7 +38,9 @@ You can change your mind later: a backup file from one works in the other.
 
 Do step 2 before you log anything, because Safari and the Home Screen app keep separate logs. On Android, open the link in Chrome and choose **Add to Home screen** from the menu.
 
-> **Save backups.** Your log is only on your phone. If you delete the app or lose the phone, a backup file is the only way to get it back. Go to **Settings → Backup**, and keep the file somewhere else, such as iCloud Drive.
+> **Save backups.** Your log is only on your phone. Removing the app from your Home Screen deletes it, even if you add the app again, and so does losing the phone. A backup file is the only way to get it back. Go to **Settings → Backup**, and keep the file somewhere else, such as iCloud Drive.
+>
+> In a test on an iPhone, the Home Screen app's log survived restarting the phone, deleting the site's data in Safari and clearing Safari's history. If you use the app in a browser tab instead, clearing the site's data does delete your log.
 
 ### On your computer, shared with your phone
 

@@ -319,7 +319,7 @@ async function topCards() { return [installCard(), await backupCard()].filter(Bo
 async function showBackup() {
   const st = await get("/api/settings");
   settingsPage("Backup", window.WL_LOCAL
-    ? "Your workouts are saved only on this device. If you delete the app or lose the phone, a backup file is the only way to get them back."
+    ? `Your workouts are saved only on this device. ${navigator.standalone || matchMedia("(display-mode: standalone)").matches ? "Removing this app from your Home Screen deletes them, even if you add it again." : "Clearing this website's data in your browser deletes them."} A backup file is the only way to get them back.`
     : "The computer that runs this app saves its own backups each time the app starts. A backup file you keep somewhere else also covers losing the computer.");
   const save = h(`<div class="card"><b>Save a backup</b><p class="small mute" style="margin:4px 0 10px">${st.last_backup ? `Last saved ${esc(nice(st.last_backup))}.` : "Not saved yet."} You'll be reminded once a month.</p>
     <button class="big">Save backup</button><p style="margin:10px 0 0;text-align:center"><button class="ghost small">Save as a spreadsheet (CSV)</button></p>
