@@ -944,7 +944,7 @@ async function showCharts(mid) {
   // a move id, or "g<group id>" for the whole muscle group as one line
   if (mid && String(mid).startsWith("g")) { chartState.movement = String(mid); chartState.group = +String(mid).slice(1); }
   else if (mid) { chartState.movement = +mid; chartState.group = movement(+mid).muscle_group_id; }
-  if (chartState.gap == null) { const st = await get("/api/settings"); chartState.gap = st.chart_gap_days; chartState.range = st.chart_range; chartState.fit = st.chart_fit !== false; }
+  if (chartState.gap == null) { const st = await get("/api/settings"); chartState.gap = st.chart_gap_days; chartState.range = st.chart_range; chartState.fit = st.chart_fit !== false; chartState.zero = !!st.chart_zero; }
   const pick = h(`<div></div>`);   // group and move pickers, above the chart
   pick.append(h(`<div class="sec-label">Muscle group</div>`));
   const gchips = h(`<div class="chips"></div>`);
@@ -1041,19 +1041,24 @@ async function showCharts(mid) {
   };
   drawPresets(); drawRange();
   // date axis: zoom to the logged days, or span the whole chosen range even where nothing was logged; remembered
-  const fc = h(`<div class="chips"></div>`);
-  const drawFit = () => {
-    fc.innerHTML = "";
-    for (const [v, label] of [[true, "Fit to data"], [false, "Full range"]]) {
-      const b = h(`<button class="chip sm ${chartState.fit === v ? "on" : ""}" aria-pressed="${chartState.fit === v}">${label}</button>`);
-      b.onclick = () => {
-        chartState.fit = v; drawFit(); renderBody();
-        api("PUT", "/api/settings", { chart_fit: v }).catch(e => toast(`Choice not saved: ${e.message}`, 4000));
-      };
-      fc.append(b);
-    }
+  const axisChips = (key, setting, choices) => {   // a remembered either/or choice about one axis
+    const box = h(`<div class="chips"></div>`);
+    const draw = () => {
+      box.innerHTML = "";
+      for (const [v, label] of choices) {
+        const b = h(`<button class="chip sm ${chartState[key] === v ? "on" : ""}" aria-pressed="${chartState[key] === v}">${label}</button>`);
+        b.onclick = () => {
+          chartState[key] = v; draw(); renderBody();
+          api("PUT", "/api/settings", { [setting]: v }).catch(e => toast(`Choice not saved: ${e.message}`, 4000));
+        };
+        box.append(b);
+      }
+    };
+    draw();
+    return box;
   };
-  drawFit();
+  const fc = axisChips("fit", "chart_fit", [[true, "Fit to data"], [false, "Full range"]]);
+  const vc = axisChips("zero", "chart_zero", [[false, "Fit to data"], [true, "Start at zero"]]);   // the vertical axis
   const axisWindow = () => {   // [start, end] of the chosen range in ms, or null to fit the data
     if (chartState.fit) return null;
     const [f, to, since] = bounds();
@@ -1091,7 +1096,7 @@ async function showCharts(mid) {
   // the group/move pickers, then the chart, then the options that change what it shows
   card.append(h(`<div class="sec-label">Measure</div>`), mc);
   if (maxSet > 1 && (kind === "strength" || kind === "timed")) card.append(h(`<div class="sec-label">Sets</div>`), sc);
-  card.append(h(`<div class="sec-label">Time range</div>`), rc, rangeBox, h(`<div class="sec-label">Date axis</div>`), fc, h(`<div class="sec-label">Connect dots within</div>`), gc);
+  card.append(h(`<div class="sec-label">Time range</div>`), rc, rangeBox, h(`<div class="sec-label">Date axis</div>`), fc, h(`<div class="sec-label">Vertical axis</div>`), vc, h(`<div class="sec-label">Connect dots within</div>`), gc);
   const chartCard = h(`<div class="card"></div>`);
   chartCard.append(body);
   view.append(pick, chartCard, card);
@@ -1161,7 +1166,7 @@ function drawChart(series, readout, win) {   // win: [start, end] ms for the dat
   let y0 = all.length ? Math.min(...all.map(p => p[metric])) : 0, y1 = all.length ? Math.max(...all.map(p => p[metric])) : 4;
   // headroom above and below the data, then widen to whole gridline steps so the extremes never touch the edge
   const pad = (y1 - y0) * 0.12 || Math.max(1, y1 * 0.1);
-  const lo = Math.max(0, y0 - pad), hi = y1 + pad, gs = niceStep((hi - lo) / 4);
+  const lo = chartState.zero ? 0 : Math.max(0, y0 - pad), hi = y1 + pad, gs = niceStep((hi - lo) / 4);
   y0 = Math.max(0, Math.floor(lo / gs) * gs); y1 = Math.ceil(hi / gs) * gs;
   const X = v => L + (v - x0) / (x1 - x0) * (W - L - R), Y = v => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
   let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
