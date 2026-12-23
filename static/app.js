@@ -351,6 +351,8 @@ function moveCard(e, w) {
   const card = h(`<div class="card move" data-entry="${e.id}"><div class="row"><h3 class="grow">${esc(e.display_name)}</h3><button class="iconbtn hist" aria-label="${esc(e.display_name)} history" title="History">${HIST_ICON}</button><button class="iconbtn chart" aria-label="${esc(e.display_name)} chart" title="Chart">${CHART_ICON}</button></div>
     <div>${groupBadge(e)}${e.badges?.length ? ` <span class="bdgs">${badgeHtml(e.badges)}</span>` : ""}</div><div>${moveTags(e)}</div><div class="sets"></div><button class="soft addset">+ Add set</button><div class="last"></div></div>`);
   e._card = card;
+  const grp = movement(e.movement_id)?.muscle_group;   // set-number circles take the body part's color
+  if (GROUP_COLOR[grp]) { card.style.setProperty("--gc", GROUP_COLOR[grp]); card.classList.add(["Shoulders", "Abs"].includes(grp) ? "gc-light" : "gc-deep"); }
   card.addEventListener("click", () => makeChartActive(e), true);   // any tap on the card, before its own handlers
   const sets = card.querySelector(".sets");
   e.sets.forEach((s, i) => {
