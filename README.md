@@ -2,6 +2,8 @@
 
 A workout log made for your phone. No account, no ads, no tracking. Keep your log on the phone itself, or run the app on your own computer and share one log between your phone and computer.
 
+**[Open the app →](https://nkrefman.github.io/workout-logs/)** On a phone, [add it to your Home Screen](#on-your-phone) before you log anything.
+
 <p>
 <img src="docs/screenshots/today.png" width="32%" alt="Logging a workout: each set next to the same set from the last three sessions">
 <img src="docs/screenshots/charts.png" width="32%" alt="A year of squats as a chart">
