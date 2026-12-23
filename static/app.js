@@ -1446,6 +1446,27 @@ function editMovement(orig, onSaved, { nested = false } = {}) {
         onSaved?.();
       };
       body.append(save);
+      if (!isNew) {
+        const times = movement(m.id).times;
+        if (times) body.append(h(`<p class="small mute" style="text-align:center">Logged ${plural(times, "time")}, so it can't be deleted. Hide it instead and your past workouts stay as they are.</p>`));
+        else {
+          const del = h(`<p style="text-align:center;margin:10px 0 0"><button class="danger">Delete this move</button></p>`);
+          del.querySelector("button").onclick = () => pushSheet("Delete move?", b2 => {
+            b2.append(h(`<div class="card"><b>Are you sure?</b> This removes ${esc(m.name)} from your list of moves. You've never logged it, so no workouts change.</div>`));
+            const keep = h(`<button class="big">Keep move</button>`);
+            keep.onclick = () => { sheet.stack.pop(); drawSheet(); };
+            const go = h(`<p style="text-align:center;margin-top:20px"><button class="danger">Yes, delete ${esc(m.name)}</button></p>`);
+            go.querySelector("button").onclick = async () => {
+              try { await api("DELETE", `/api/movement/${m.id}`); await refreshMeta(); }
+              catch (e) { return toast(e.message.replace(/^ValueError: /, ""), 3000); }
+              if (chartState.movement === m.id) chartState.movement = null;
+              closeSheet(); toast(`Deleted ${m.name}`); onSaved?.();
+            };
+            b2.append(keep, go);
+          });
+          body.append(del);
+        }
+      }
     };
     draw();
   };

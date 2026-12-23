@@ -473,8 +473,21 @@ def restore_workout(trash_id):
     return workout(wid)
 
 
+def delete_movement(mid):
+    """Only a move that was never logged can go; one with history can be hidden instead."""
+    if not one("SELECT 1 FROM movement WHERE id = ?", (mid,)):
+        raise ValueError("that move is already gone")
+    if one("SELECT 1 FROM entry e JOIN exercise x ON x.id = e.exercise_id WHERE x.movement_id = ?", (mid,)):
+        raise ValueError("this move is in a workout, so it can only be hidden")
+    CON.execute("DELETE FROM exercise WHERE movement_id = ?", (mid,))
+    CON.execute("DELETE FROM movement WHERE id = ?", (mid,))
+    return {"ok": True}
+
+
 def delete(path):
     kind, _, ident = path[len("/api/"):].partition("/")
+    if kind == "movement":
+        return delete_movement(int(ident))
     table = {"set": "sets", "entry": "entry", "workout": "workout"}[kind]
     if kind == "workout":
         tid = trash_workout(int(ident))
